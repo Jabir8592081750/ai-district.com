@@ -14,7 +14,10 @@ if (PHP_SAPI !== 'cli') {
 }
 require __DIR__ . '/../app/bootstrap.php';
 
+use App\Controllers\NotificationController;
+use App\Core\Backup;
 use App\Core\DB;
+use App\Core\Isolation;
 use App\Core\Log;
 use App\Core\RateLimiter;
 
@@ -36,6 +39,28 @@ $jobs = [
             $t = DB::run('DELETE FROM auth_tokens WHERE expires_at < (UTC_TIMESTAMP() - INTERVAL 7 DAY)')->rowCount();
             $j = DB::run("DELETE FROM job_runs WHERE job = 'scheduler.heartbeat' AND started_at < (UTC_TIMESTAMP() - INTERVAL 2 DAY)")->rowCount();
             return ['status' => 'success', 'message' => "Pruned rate_limits={$rl} sessions={$s} tokens={$t} heartbeats={$j}"];
+        },
+    ],
+    // Nightly backup of the AI District DB only, kept 14 days.
+    'maintenance.backup' => [
+        'due' => fn(DateTimeImmutable $n) => $n->format('H') === '03' ? $n->format('Y-m-d') : null,
+        'run' => function (): array {
+            $r = Backup::run(14);
+            return ['status' => 'success', 'message' => basename($r['file']) . ' (' . $r['bytes'] . ' bytes)'];
+        },
+    ],
+    // Daily proof that the DB user can only see the AI District database.
+    'security.isolation_check' => [
+        'due' => fn(DateTimeImmutable $n) => $n->format('Y-m-d'),
+        'run' => function (): array {
+            $r = Isolation::check();
+            if ($r['ok']) {
+                return ['status' => 'success', 'message' => 'Isolated: user sees only ' . $r['database']];
+            }
+            foreach (DB::all("SELECT id FROM users WHERE role = 'admin' AND status = 'active'") as $a) {
+                NotificationController::notify((int) $a['id'], 'security.isolation', 'Database isolation check failed', implode(' ', $r['problems']), '/settings#system', 'error');
+            }
+            return ['status' => 'failed', 'message' => implode(' ', $r['problems'])];
         },
     ],
     // Phase 3 adds 'inbox.daily_report' due at 19:30 Asia/Dubai.

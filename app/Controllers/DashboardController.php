@@ -85,7 +85,13 @@ final class DashboardController
             $scheduler = ['label' => 'Scheduler (cron)', 'status' => $age < 900 ? 'connected' : 'error', 'detail' => 'Last run ' . View::dt($beat['started_at'])];
         }
 
+        $iso = DB::one("SELECT status, message, started_at FROM job_runs WHERE job = 'security.isolation_check' AND status IN ('success','failed') ORDER BY id DESC LIMIT 1");
+        $isolation = !$iso
+            ? ['label' => 'Database isolation', 'status' => 'not_connected', 'detail' => 'Not checked yet. The scheduler checks daily.']
+            : ['label' => 'Database isolation', 'status' => $iso['status'] === 'success' ? 'connected' : 'error', 'detail' => trim(preg_replace('/^\[[^\]]*\]\s*/', '', (string) $iso['message'])) . ' · ' . View::dt($iso['started_at'])];
+
         return [
+            $isolation,
             $integration('outlook_web', 'Outlook connection', 'Not connected. Outlook Web integration arrives in Phase 2.'),
             $integration('outlook_sync', 'Last email sync', 'No synchronisation has run yet.'),
             $integration('ai_providers', 'AI providers', 'No AI provider configured yet (Phase 6).'),
