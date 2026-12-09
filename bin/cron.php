@@ -22,6 +22,17 @@ use App\Core\Log;
 use App\Core\RateLimiter;
 use App\Services\Outlook;
 
+// Apply pending migrations after a deploy. Migrator::guard() only allows additive,
+// AI-District-only statements, so this can never drop data or touch another database.
+try {
+    $applied = App\Core\Migrator::migrate();
+    if ($applied) {
+        App\Core\Audit::record('system.migrations_applied', 'database', null, ['migrations' => $applied, 'via' => 'cron']);
+    }
+} catch (Throwable $e) {
+    Log::error('Auto-migration failed', ['error' => $e->getMessage()]);
+}
+
 $tz = new DateTimeZone('Asia/Dubai');
 $now = new DateTimeImmutable('now', $tz);
 
