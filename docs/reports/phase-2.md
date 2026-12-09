@@ -19,6 +19,8 @@ Status: **built and tested; waiting for a worker host** to connect your real mai
 - **Outlook browser worker** (`worker/`): Node 20 + Playwright, a real visible Chromium profile. You sign in
   yourself; the worker reads the Inbox list, message bodies and the Working category search, and uploads them.
   **Send is blocked at the browser network layer**, and Disconnect signs out and wipes the browser session.
+- **Sign-in inside AI District**: the worker's browser screen is embedded in the Work Emails page, so you sign in
+  to Microsoft without leaving the platform. Access uses short-lived signed links checked by the worker.
 - **VPS installer** (`worker/install/setup-vps.sh`): Node, Chromium, virtual screen, noVNC viewer behind HTTPS
   with a login, firewall, auto-restart services.
 
@@ -51,6 +53,8 @@ office PC. Nothing has been purchased.
   (3CX skipped), Working removed → Paused, scheduler queues sync only while connected, watchdog.
 - Worker end to end against a local Outlook look-alike page: Connect → Connected; Sync → 3 emails with bodies and
   2 Working; re-sync → 0 new, 0 duplicates; Disconnect → session cleared.
+- Sign-in screen gate: no link → refused; forged link → refused; valid link → screen opens; live-screen
+  connection refused without the session.
 - Send guard: clicking Send in the test page → 1 request blocked in the browser, 0 reached the server.
 - Not yet tested against your real Outlook Web. Microsoft's page layout may need small selector adjustments
   (`worker/src/selectors.js`) on first connection; failures are reported on the Work Emails page, never hidden.

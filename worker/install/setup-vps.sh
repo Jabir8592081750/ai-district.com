@@ -4,8 +4,8 @@
 # What it sets up:
 #   * Node.js 20 + Playwright Chromium (a real, visible browser profile)
 #   * A virtual screen (Xvfb :99) with a light window manager
-#   * x11vnc (localhost only) + noVNC, so you can watch/use that browser from your own browser
-#   * Caddy with automatic HTTPS and a login prompt in front of noVNC
+#   * x11vnc + noVNC on localhost, shown inside AI District → Work Emails
+#   * Caddy with automatic HTTPS; the sign-in screen opens only from AI District (signed links)
 #   * systemd services that restart everything on reboot or crash
 #
 # Usage (as root on the VPS):
@@ -13,7 +13,6 @@
 #   bash /opt/ai-district-src/worker/install/setup-vps.sh worker.ai-district.com
 #
 # Before running: point a DNS "A" record for the hostname at this VPS's IP address.
-# The script prints a generated viewer password ONCE on this console. Nobody else sees it.
 # It never asks for, or stores, any Microsoft password.
 set -euo pipefail
 
@@ -30,7 +29,6 @@ fi
 SRC_DIR="$(cd "$(dirname "$0")/.." && pwd)"     # .../worker
 APP_DIR=/opt/aid-worker
 SVC_USER=aidworker
-VIEW_USER=sheikha
 
 echo "==> Installing system packages"
 export DEBIAN_FRONTEND=noninteractive
@@ -141,21 +139,18 @@ NoNewPrivileges=true
 WantedBy=multi-user.target
 EOF
 
-echo "==> Configuring HTTPS viewer at https://$HOST"
-VIEW_PASS="$(head -c 18 /dev/urandom | base64 | tr -d '/+=' | cut -c1-20)"
-VIEW_HASH="$(caddy hash-password --plaintext "$VIEW_PASS")"
+echo "==> Configuring HTTPS sign-in screen at https://$HOST"
+# Access is checked by the worker's own gate (src/viewer.js): only links signed by AI District get in,
+# and the screen may only be embedded inside https://ai-district.com.
 cat > /etc/caddy/Caddyfile <<EOF
 $HOST {
-  basic_auth {
-    $VIEW_USER $VIEW_HASH
-  }
   header {
     Strict-Transport-Security "max-age=31536000"
-    X-Frame-Options "SAMEORIGIN"
+    Content-Security-Policy "frame-ancestors https://ai-district.com"
     Referrer-Policy "no-referrer"
+    -Server
   }
-  redir / /vnc.html?autoconnect=1&resize=scale&path=websockify 302
-  reverse_proxy 127.0.0.1:6080
+  reverse_proxy 127.0.0.1:8791
 }
 EOF
 
@@ -175,20 +170,16 @@ cat <<EOF
 ============================================================
  Install finished.
 
- 1. Viewer:   https://$HOST
-    Username: $VIEW_USER
-    Password: $VIEW_PASS
-    (Shown once. Save it in your password manager now.)
-
- 2. Pair the worker:
+ 1. Pair the worker:
     - In AI District: Settings -> Outlook worker -> Create worker token.
     - On this VPS:   nano $APP_DIR/.env
-      set AID_URL=https://ai-district.com and paste the token into AID_WORKER_TOKEN
+      paste the token into AID_WORKER_TOKEN, save.
     - Then:          systemctl start aid-worker
                      journalctl -u aid-worker -f
 
- 3. In AI District: Settings -> Outlook worker -> save the viewer URL https://$HOST
-    then Work Emails -> Connect Outlook, and sign in to Microsoft yourself
-    in the viewer (password and MFA are typed by you, never stored by AI District).
+ 2. In AI District: Settings -> Outlook worker -> Worker screen address = https://$HOST
+
+ 3. Work Emails -> Connect Work Email. The Outlook sign-in screen appears on that page.
+    Sign in with your Microsoft account and Authenticator (typed by you, never stored).
 ============================================================
 EOF

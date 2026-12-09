@@ -13,13 +13,16 @@ does the browser part and talks to `https://ai-district.com` over HTTPS with a p
 - **Cookies and tokens never leave the browser profile.** Only email metadata, previews and body text of
   root-Inbox messages are sent to AI District. 3CX and RMM folders are skipped (configurable in Settings).
 - **Pull model.** AI District never connects into the worker. The worker asks for work (connect, sync, sign out).
+- **Sign-in happens inside AI District.** The worker's screen is shown on the Work Emails page. It only opens
+  from a short-lived link that AI District signs with the hash of this worker's pairing token
+  (`src/viewer.js`), and it can only be embedded in `https://ai-district.com`.
 - **Disconnect** signs out of Outlook Web and wipes the browser's cookies and storage.
 
 ## Install on a VPS (Ubuntu 22.04/24.04)
 
 1. Create a DNS A record, e.g. `worker.ai-district.com`, pointing at the VPS IP.
 2. As root: `git clone <repo> /opt/ai-district-src && bash /opt/ai-district-src/worker/install/setup-vps.sh worker.ai-district.com`
-3. Follow the three steps the script prints (viewer password, pairing token, viewer URL).
+3. Follow the three steps the script prints (pairing token, screen address, Connect).
 
 ## Install on a Windows/Mac PC
 

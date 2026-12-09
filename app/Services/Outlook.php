@@ -293,4 +293,23 @@ final class Outlook
             }
         }
     }
+
+    /**
+     * Signed, short-lived address of the worker screen (noVNC), for embedding in Work Emails.
+     * The worker verifies the signature with the hash of its own pairing token, so no secret is exposed.
+     */
+    public static function workerScreenUrl(int $ttl = 600): ?string
+    {
+        $base = (string) DB::value("SELECT setting_value FROM settings WHERE setting_key = 'worker_view_url'");
+        if ($base === '' || !str_starts_with($base, 'https://')) {
+            return null;
+        }
+        $key = DB::value('SELECT token_hash FROM workers WHERE revoked_at IS NULL ORDER BY last_seen_at DESC, id DESC LIMIT 1');
+        if (!$key) {
+            return null;
+        }
+        $exp = time() + $ttl;
+        $sig = hash_hmac('sha256', 'view|' . $exp, (string) $key);
+        return rtrim($base, '/') . '/?aid_view=' . $exp . '.' . $sig;
+    }
 }

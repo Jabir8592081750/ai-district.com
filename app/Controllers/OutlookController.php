@@ -37,7 +37,15 @@ final class OutlookController
         $emails = DB::all('SELECT id, sender_name, sender_email, subject, preview, received_at, is_unread, has_attachments, categories, has_working_category, workflow_status FROM emails WHERE ' . implode(' AND ', $where) . ' ORDER BY received_at DESC, id DESC LIMIT 200', $params);
 
         $worker = DB::one('SELECT name, last_seen_at, version FROM workers WHERE revoked_at IS NULL ORDER BY last_seen_at DESC LIMIT 1');
+        $screenUrl = \App\Core\Auth::can('work_emails', 'manage') ? Outlook::workerScreenUrl() : null;
+        if ($screenUrl) {
+            // Allow only the worker screen's own origin to be embedded on this page.
+            $p = parse_url($screenUrl);
+            $origin = 'https://' . $p['host'] . (isset($p['port']) ? ':' . $p['port'] : '');
+            header("Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; form-action 'self'; frame-src $origin; frame-ancestors 'none'; base-uri 'self'");
+        }
         View::render('modules/emails', [
+            'screenUrl' => $screenUrl,
             'title' => 'Work Emails',
             'session' => Outlook::integration('outlook_web'),
             'sync' => Outlook::integration('outlook_sync'),

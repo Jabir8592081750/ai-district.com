@@ -1,6 +1,5 @@
 <?php use App\Core\Auth; use App\Core\Csrf; use App\Core\DB; use App\Core\View;
 $state = $session['status'] ?? 'not_connected';
-$viewUrl = DB::value("SELECT setting_value FROM settings WHERE setting_key = 'worker_view_url'");
 $canManage = Auth::can('work_emails', 'manage');
 $labels = ['connected' => 'Connected', 'disconnected' => 'Disconnected', 'error' => 'Error', 'expired' => 'Session expired', 'not_connected' => 'Not connected'];
 ?>
@@ -27,13 +26,27 @@ $labels = ['connected' => 'Connected', 'disconnected' => 'Disconnected', 'error'
       <form method="post" action="/emails/connect"><?= Csrf::field() ?><button class="btn" type="submit">Reconnect</button></form>
       <form method="post" action="/emails/disconnect"><?= Csrf::field() ?><button class="btn danger" type="submit">Disconnect</button></form>
     <?php endif; ?>
-    <?php if ($viewUrl): ?><a class="btn" href="<?= View::e($viewUrl) ?>" target="_blank" rel="noopener">Open worker screen</a><?php endif; ?>
+    <?php if ($screenUrl): ?><a class="btn" href="<?= View::e($screenUrl) ?>" target="_blank" rel="noopener">Open sign-in screen in new tab</a><?php endif; ?>
   </div>
   <?php endif; ?>
   <?php if ($pending): ?>
     <p class="muted small">Waiting for the worker: <?= View::e(implode(', ', array_map(fn($c) => str_replace('_', ' ', $c['type']) . ' (' . $c['status'] . ')', $pending))) ?></p>
   <?php endif; ?>
 </section>
+
+<?php if ($canManage && $state !== 'connected'): ?>
+<section class="panel">
+  <h3 class="section-title">Outlook sign-in</h3>
+  <?php if ($screenUrl && $workerOnline): ?>
+    <p class="muted small">This is the Outlook browser running for AI District. Sign in with your Microsoft account and Authenticator here. Your password goes straight to Microsoft; AI District never sees or stores it.</p>
+    <iframe class="worker-screen" src="<?= View::e($screenUrl) ?>" title="Outlook sign-in screen" referrerpolicy="no-referrer"></iframe>
+  <?php elseif ($screenUrl): ?>
+    <p class="muted">The sign-in screen appears here once the Outlook worker is online.</p>
+  <?php else: ?>
+    <p class="muted">The sign-in screen appears here once the Outlook worker is installed and paired (Settings → Outlook worker).</p>
+  <?php endif; ?>
+</section>
+<?php endif; ?>
 
 <section>
   <div class="toolbar">

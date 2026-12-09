@@ -1,6 +1,7 @@
 import { readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { Api } from './api.js';
 import { Outlook } from './outlook.js';
+import { startViewer } from './viewer.js';
 
 const VERSION = '0.2.0';
 
@@ -128,6 +129,9 @@ async function syncInbox(commandId) {
 
 async function loop() {
   log(`AI District Outlook worker ${VERSION} starting. Sending email is blocked by design.`);
+  if (process.env.VIEWER_PORT) {
+    startViewer({ port: Number(process.env.VIEWER_PORT), upstreamPort: Number(process.env.NOVNC_PORT || 6080), workerToken: cfg.token, log });
+  }
   await outlook.start();
   let lastBeat = 0;
   while (!stopping) {
