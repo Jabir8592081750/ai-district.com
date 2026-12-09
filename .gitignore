@@ -6,3 +6,4 @@
 !/storage/**/.gitkeep
 /vendor/
 /backups/
+ai-district.env

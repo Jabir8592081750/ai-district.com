@@ -43,7 +43,7 @@ final class Log
             $message,
             $context ? json_encode($context, JSON_UNESCAPED_SLASHES) : ''
         );
-        $dir = BASE_PATH . '/storage/logs';
+        $dir = STORAGE_PATH . '/logs';
         if (!is_dir($dir)) {
             @mkdir($dir, 0750, true);
         }

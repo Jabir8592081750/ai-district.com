@@ -27,11 +27,14 @@ Directory layout (recommended, keeps code outside the web root):
 If the web root cannot be repointed, deploy the whole repo into `public_html/`. The root `.htaccess`
 then routes everything into `public/` and blocks `app/`, `bin/`, `database/`, `storage/`, `backups/` and `.env`.
 
-## 3. Configure `.env`
+## 3. Configure the environment file
 
-Copy `.env.example` to `.env` in the repo root (never inside `public/`) and set:
+Create `ai-district.env` in the folder **above** the deployed code (on Hostinger:
+`/home/u<number>/domains/<domain>/ai-district.env`, next to `public_html`). Git redeploys never touch it.
+Copy the keys from `.env.example` and set:
 
 - `APP_URL` = `https://<domain>`
+- `STORAGE_PATH` = `/home/u<number>/domains/<domain>/ai-district-storage` (sessions, logs, backups survive redeploys)
 - `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` = the values from step 1
 - `APP_KEY` = output of `php bin/keygen.php`
 - `SETUP_ADMIN_EMAIL` = the first administrator's mailbox

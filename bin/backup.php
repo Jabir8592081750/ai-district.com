@@ -20,7 +20,7 @@ foreach ($argv as $a) {
         $keep = max(1, (int) substr($a, 7));
     }
 }
-$dir = BASE_PATH . '/backups';
+$dir = STORAGE_PATH . '/backups';
 if (!is_dir($dir)) {
     mkdir($dir, 0700, true);
 }

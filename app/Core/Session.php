@@ -10,7 +10,7 @@ final class Session
         if (session_status() === PHP_SESSION_ACTIVE) {
             return;
         }
-        $dir = BASE_PATH . '/storage/sessions';
+        $dir = STORAGE_PATH . '/sessions';
         if (!is_dir($dir)) {
             @mkdir($dir, 0700, true);
         }
