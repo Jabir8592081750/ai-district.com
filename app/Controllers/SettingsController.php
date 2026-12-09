@@ -27,6 +27,8 @@ final class SettingsController
             'sessions' => DB::all('SELECT * FROM user_sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > UTC_TIMESTAMP() ORDER BY last_seen_at DESC', [$u['id']]),
             'currentSession' => $u['session_id'],
             'system' => Auth::isAdmin() ? self::systemInfo() : null,
+            'workers' => Auth::isAdmin() && DB::tableExists('workers') ? DB::all('SELECT * FROM workers ORDER BY id DESC') : [],
+            'newWorkerToken' => Session::flash('worker_token'),
         ]);
     }
 
@@ -104,6 +106,46 @@ final class SettingsController
         Audit::record('settings.inbox_updated', 'settings', null, ['previous' => array_column($old, 'setting_value', 'setting_key'), 'excluded_folders' => $folders, 'report_time' => $time, 'working_category' => $category]);
         Session::flash('success', 'Inbox settings saved.');
         View::redirect('/settings#inbox');
+    }
+
+    /** Admin: pair a new Outlook browser worker. The token is shown once and only its hash is stored. */
+    public static function createWorker(): void
+    {
+        $name = mb_substr(Request::input('worker_name') ?: 'Outlook worker', 0, 80);
+        $token = rtrim(strtr(base64_encode(random_bytes(36)), '+/', '-_'), '=');
+        $id = DB::insert(
+            'INSERT INTO workers (name, token_hash, token_hint, created_by, created_at) VALUES (?, ?, ?, ?, UTC_TIMESTAMP())',
+            [$name, hash('sha256', $token), substr($token, -4), Auth::id()]
+        );
+        Audit::record('outlook.worker_paired', 'worker', (string) $id, ['name' => $name]);
+        Session::flash('worker_token', $token);
+        View::redirect('/settings#worker');
+    }
+
+    public static function revokeWorker(): void
+    {
+        $id = (int) Request::input('worker_id');
+        DB::run('UPDATE workers SET revoked_at = UTC_TIMESTAMP() WHERE id = ? AND revoked_at IS NULL', [$id]);
+        Audit::record('outlook.worker_revoked', 'worker', (string) $id);
+        Session::flash('success', 'Worker access revoked. It can no longer reach AI District.');
+        View::redirect('/settings#worker');
+    }
+
+    public static function workerView(): void
+    {
+        $url = Request::input('worker_view_url');
+        if ($url !== '' && (!filter_var($url, FILTER_VALIDATE_URL) || !str_starts_with($url, 'https://'))) {
+            Session::flash('error', 'The worker screen address must start with https://');
+            View::redirect('/settings#worker');
+        }
+        DB::run(
+            'INSERT INTO settings (setting_key, setting_value, updated_by, updated_at) VALUES (\'worker_view_url\', ?, ?, UTC_TIMESTAMP())
+             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by), updated_at = VALUES(updated_at)',
+            [$url, Auth::id()]
+        );
+        Audit::record('settings.worker_view_url', 'settings', null, ['url' => $url]);
+        Session::flash('success', 'Worker screen address saved.');
+        View::redirect('/settings#worker');
     }
 
     /** Admin: apply pending migrations from the browser (for plans without SSH). */

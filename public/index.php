@@ -12,6 +12,8 @@ use App\Controllers\AuthController;
 use App\Controllers\DashboardController;
 use App\Controllers\ModuleController;
 use App\Controllers\NotificationController;
+use App\Controllers\OutlookController;
+use App\Controllers\WorkerApiController;
 use App\Controllers\SettingsController;
 use App\Controllers\UserController;
 use App\Core\Modules;
@@ -29,7 +31,9 @@ if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') {
     header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
 }
 
-Session::start();
+if (!str_starts_with(Request::path(), '/api/')) {
+    Session::start();
+}
 $r = new Router();
 
 // Guest routes
@@ -69,6 +73,26 @@ $r->post('/users/{id}/permissions', fn($p) => UserController::permissions($p), $
 $r->post('/users/{id}/verify', fn($p) => UserController::markVerified($p), $admin);
 $r->post('/users/{id}/resend', fn($p) => UserController::resendVerification($p), $admin);
 $r->post('/users/{id}/sessions/revoke', fn($p) => UserController::revokeSessions($p), $admin);
+
+// Phase 2: Outlook (Work Emails)
+$r->get('/emails', fn() => OutlookController::index(), ['module' => 'work_emails']);
+$r->get('/emails/{id}', fn($p) => OutlookController::show($p), ['module' => 'work_emails']);
+$r->post('/emails/connect', fn() => OutlookController::command('connect'), ['module' => 'work_emails', 'level' => 'manage']);
+$r->post('/emails/disconnect', fn() => OutlookController::command('disconnect'), ['module' => 'work_emails', 'level' => 'manage']);
+$r->post('/emails/sync', fn() => OutlookController::command('sync_inbox'), ['module' => 'work_emails', 'level' => 'manage']);
+$r->post('/settings/workers', fn() => SettingsController::createWorker(), $admin);
+$r->post('/settings/workers/revoke', fn() => SettingsController::revokeWorker(), $admin);
+$r->post('/settings/worker-view', fn() => SettingsController::workerView(), $admin);
+
+// Worker API (token auth, no session/CSRF)
+$api = ['auth' => false, 'csrf' => false];
+$r->post('/api/worker/heartbeat', fn() => WorkerApiController::handle('heartbeat'), $api);
+$r->post('/api/worker/session', fn() => WorkerApiController::handle('session'), $api);
+$r->post('/api/worker/claim', fn() => WorkerApiController::handle('claim'), $api);
+$r->post('/api/worker/commands/{id}/finish', fn($p) => WorkerApiController::handle('finish', $p), $api);
+$r->post('/api/worker/sync/start', fn() => WorkerApiController::handle('sync_start'), $api);
+$r->post('/api/worker/sync/{id}/items', fn($p) => WorkerApiController::handle('sync_items', $p), $api);
+$r->post('/api/worker/sync/{id}/finish', fn($p) => WorkerApiController::handle('sync_finish', $p), $api);
 
 // Modules from later phases: honest status pages, permission-checked.
 foreach (Modules::ALL as $key => $m) {

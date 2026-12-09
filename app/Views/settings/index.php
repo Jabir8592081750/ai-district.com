@@ -5,7 +5,7 @@ $excluded = implode(', ', json_decode($settings['inbox_excluded_folders'] ?? '[]
   <a href="#profile" class="tab">Profile</a>
   <a href="#security" class="tab">Security</a>
   <a href="#inbox" class="tab">Inbox Intelligence</a>
-  <?php if ($system): ?><a href="#system" class="tab">System</a><?php endif; ?>
+  <?php if ($system): ?><a href="#worker" class="tab">Outlook worker</a><a href="#system" class="tab">System</a><?php endif; ?>
 </div>
 
 <section class="panel" id="profile">
@@ -75,6 +75,44 @@ $excluded = implode(', ', json_decode($settings['inbox_excluded_folders'] ?? '[]
   </dl>
   <?php endif; ?>
 </section>
+
+<?php if ($system): ?>
+<section class="panel" id="worker">
+  <h3 class="section-title">Outlook browser worker</h3>
+  <p class="muted small">The worker is a separate machine that runs a visible Outlook Web browser you sign in to yourself. It reads your root Inbox and, from Phase 3, saves drafts. It never clicks Send and never receives database credentials.</p>
+  <?php if ($newWorkerToken): ?>
+    <div class="alert success">
+      <strong>Pairing token (shown once):</strong>
+      <div><code class="token"><?= View::e($newWorkerToken) ?></code></div>
+      <div class="small">Put this in the worker's <code>AID_WORKER_TOKEN</code> setting. Store it like a password. If it's lost, revoke it and pair again.</div>
+    </div>
+  <?php endif; ?>
+  <?php if ($workers): ?>
+  <ul class="list compact">
+    <?php foreach ($workers as $w): $online = !$w['revoked_at'] && $w['last_seen_at'] && strtotime($w['last_seen_at'] . ' UTC') > time() - 180; ?>
+      <li class="list-row">
+        <span class="status-dot s-<?= $w['revoked_at'] ? 'error' : ($online ? 'connected' : 'disconnected') ?>"></span>
+        <div class="grow"><strong><?= View::e($w['name']) ?></strong> <span class="muted small">token …<?= View::e($w['token_hint']) ?></span>
+          <div class="muted small"><?= $w['revoked_at'] ? 'Revoked ' . View::dt($w['revoked_at']) : ($w['last_seen_at'] ? 'Last seen ' . View::dt($w['last_seen_at']) . ($w['version'] ? ' · v' . View::e($w['version']) : '') : 'Never connected') ?></div></div>
+        <?php if (!$w['revoked_at']): ?>
+          <form method="post" action="/settings/workers/revoke"><?= Csrf::field() ?><input type="hidden" name="worker_id" value="<?= (int) $w['id'] ?>"><button class="btn sm danger" type="submit">Revoke</button></form>
+        <?php endif; ?>
+      </li>
+    <?php endforeach; ?>
+  </ul>
+  <?php endif; ?>
+  <form method="post" action="/settings/workers" class="form two-col">
+    <?= Csrf::field() ?>
+    <label>Worker name<input type="text" name="worker_name" value="Outlook worker" maxlength="80"></label>
+    <div class="align-end"><button class="btn primary" type="submit">Pair a new worker</button></div>
+  </form>
+  <form method="post" action="/settings/worker-view" class="form two-col">
+    <?= Csrf::field() ?>
+    <label>Worker screen address<input type="url" name="worker_view_url" placeholder="https://worker.ai-district.com" value="<?= View::e($settings['worker_view_url'] ?? '') ?>"><small class="muted">Where you watch and use the worker's browser to sign in to Microsoft.</small></label>
+    <div class="align-end"><button class="btn" type="submit">Save address</button></div>
+  </form>
+</section>
+<?php endif; ?>
 
 <?php if ($system): $iso = $system['isolation']; ?>
 <section class="panel" id="system">

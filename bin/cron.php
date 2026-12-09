@@ -20,6 +20,7 @@ use App\Core\DB;
 use App\Core\Isolation;
 use App\Core\Log;
 use App\Core\RateLimiter;
+use App\Services\Outlook;
 
 $tz = new DateTimeZone('Asia/Dubai');
 $now = new DateTimeImmutable('now', $tz);
@@ -37,7 +38,7 @@ $jobs = [
             $rl = RateLimiter::prune();
             $s = DB::run('DELETE FROM user_sessions WHERE expires_at < (UTC_TIMESTAMP() - INTERVAL 7 DAY)')->rowCount();
             $t = DB::run('DELETE FROM auth_tokens WHERE expires_at < (UTC_TIMESTAMP() - INTERVAL 7 DAY)')->rowCount();
-            $j = DB::run("DELETE FROM job_runs WHERE job = 'scheduler.heartbeat' AND started_at < (UTC_TIMESTAMP() - INTERVAL 2 DAY)")->rowCount();
+            $j = DB::run("DELETE FROM job_runs WHERE job IN ('scheduler.heartbeat','outlook.worker_watchdog','outlook.schedule_sync') AND status = 'success' AND started_at < (UTC_TIMESTAMP() - INTERVAL 2 DAY)")->rowCount();
             return ['status' => 'success', 'message' => "Pruned rate_limits={$rl} sessions={$s} tokens={$t} heartbeats={$j}"];
         },
     ],
@@ -61,6 +62,45 @@ $jobs = [
                 NotificationController::notify((int) $a['id'], 'security.isolation', 'Database isolation check failed', implode(' ', $r['problems']), '/settings#system', 'error');
             }
             return ['status' => 'failed', 'message' => implode(' ', $r['problems'])];
+        },
+    ],
+    // Phase 2: ask the worker to sync the root Inbox on the configured interval while connected.
+    'outlook.schedule_sync' => [
+        'due' => function (DateTimeImmutable $n): ?string {
+            if (!DB::tableExists('workers')) {
+                return null;
+            }
+            $every = max(5, (int) (DB::value("SELECT setting_value FROM settings WHERE setting_key = 'outlook_sync_interval_minutes'") ?: 10));
+            $slot = intdiv((int) $n->format('H') * 60 + (int) $n->format('i'), $every);
+            return $n->format('Y-m-d') . '#' . $slot;
+        },
+        'run' => function (): array {
+            $s = Outlook::integration('outlook_web');
+            if (($s['status'] ?? null) !== 'connected') {
+                return ['status' => 'success', 'message' => 'Skipped: Outlook not connected'];
+            }
+            $id = Outlook::queue('sync_inbox');
+            return ['status' => 'success', 'message' => "Queued sync command {$id}"];
+        },
+    ],
+    // Phase 2: mark the worker offline honestly if it stops checking in.
+    'outlook.worker_watchdog' => [
+        'due' => fn(DateTimeImmutable $n) => DB::tableExists('workers') ? $n->format('Y-m-d H:i') : null,
+        'run' => function (): array {
+            $w = DB::one('SELECT name, last_seen_at FROM workers WHERE revoked_at IS NULL ORDER BY last_seen_at DESC LIMIT 1');
+            if (!$w) {
+                return ['status' => 'success', 'message' => 'No worker paired'];
+            }
+            $age = $w['last_seen_at'] ? time() - strtotime($w['last_seen_at'] . ' UTC') : PHP_INT_MAX;
+            if ($age <= 300) {
+                return ['status' => 'success', 'message' => 'Worker online'];
+            }
+            $prev = Outlook::integration('outlook_worker');
+            Outlook::setIntegration('outlook_worker', 'error', 'Worker offline since ' . ($w['last_seen_at'] ?: 'never') . ' UTC');
+            if (($prev['status'] ?? null) === 'connected') {
+                Outlook::reportSession('error', 'Browser worker is offline, so Outlook is not being read.');
+            }
+            return ['status' => 'success', 'message' => 'Worker offline'];
         },
     ],
     // Phase 3 adds 'inbox.daily_report' due at 19:30 Asia/Dubai.

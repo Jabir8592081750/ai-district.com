@@ -33,7 +33,7 @@ final class Router
             $params = array_filter($m, 'is_string', ARRAY_FILTER_USE_KEY);
             $opts = $r['opts'];
 
-            if ($method === 'POST' && !Csrf::verify()) {
+            if ($method === 'POST' && ($opts['csrf'] ?? true) && !Csrf::verify()) {
                 http_response_code(419);
                 Session::flash('error', 'Your form expired. Please try again.');
                 View::redirect($_SERVER['HTTP_REFERER'] ?? '/');

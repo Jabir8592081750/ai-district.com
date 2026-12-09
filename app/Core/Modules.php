@@ -10,7 +10,7 @@ namespace App\Core;
  */
 final class Modules
 {
-    public const CURRENT_PHASE = 1;
+    public const CURRENT_PHASE = 2;
 
     public const ALL = [
         'dashboard'          => ['label' => 'Dashboard',          'group' => 'Workspace',  'path' => '/',                  'icon' => 'grid',     'phase' => 1],
