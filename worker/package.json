@@ -1,0 +1,16 @@
+{
+  "name": "ai-district-outlook-worker",
+  "version": "0.2.0",
+  "private": true,
+  "description": "AI District Outlook Web browser worker. Visible, user-signed-in browser. Never sends email.",
+  "type": "module",
+  "main": "src/index.js",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node src/index.js",
+    "test:send-guard": "node test/send-guard.js"
+  },
+  "dependencies": {
+    "playwright": "^1.49.0"
+  }
+}
