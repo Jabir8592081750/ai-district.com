@@ -1,5 +1,5 @@
 <?php
-// Prints a random value for APP_KEY or SETUP_TOKEN.
+// Prints a random value for APP_KEY.
 if (PHP_SAPI !== 'cli') {
     exit(1);
 }

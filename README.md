@@ -36,7 +36,7 @@ php bin/migrate.php            # apply migrations
 php bin/check-isolation.php    # prove the DB user only sees the AI District database
 php bin/backup.php --keep=14   # gzip SQL backup of the AI District DB only
 php bin/cron.php               # scheduler tick (run by cron every 5 minutes)
-php bin/keygen.php             # random value for APP_KEY / SETUP_TOKEN
+php bin/keygen.php             # random value for APP_KEY
 ```
 
 Deployment steps: `docs/DEPLOYMENT.md`.

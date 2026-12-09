@@ -137,14 +137,18 @@ final class AuthController
             Session::flash('error', 'That reset link is invalid or has expired.');
             View::redirect('/forgot-password');
         }
-        DB::run('UPDATE users SET password_hash = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?', [password_hash($password, PASSWORD_DEFAULT), $row['user_id']]);
+        DB::run('UPDATE users SET password_hash = ?, email_verified_at = COALESCE(email_verified_at, UTC_TIMESTAMP()), updated_at = UTC_TIMESTAMP() WHERE id = ?', [password_hash($password, PASSWORD_DEFAULT), $row['user_id']]);
         DB::run('UPDATE user_sessions SET revoked_at = UTC_TIMESTAMP() WHERE user_id = ? AND revoked_at IS NULL', [$row['user_id']]);
         Audit::record('auth.password_reset', 'user', (string) $row['user_id'], [], (int) $row['user_id']);
         Session::flash('success', 'Password updated. Sign in with your new password.');
         View::redirect('/login');
     }
 
-    /** First-run setup: runs migrations and creates the first admin. Needs SETUP_TOKEN. */
+    /**
+     * First-run setup. Runs migrations and creates the first admin for the
+     * mailbox named in SETUP_ADMIN_EMAIL. No password is entered here: the admin
+     * receives a one-time link to choose it, so only the mailbox owner can finish.
+     */
     public static function setupForm(): void
     {
         View::render('auth/setup', ['title' => 'Set up AI District', 'state' => self::setupState()], 'guest');
@@ -156,43 +160,56 @@ final class AuthController
         if ($state['locked']) {
             View::redirect('/login');
         }
-        Migrator::migrate(); // rate_limits table must exist before limiting
+        Migrator::migrate(); // idempotent, non-destructive; rate_limits must exist before limiting
         if (RateLimiter::tooMany('setup:' . Request::ip(), 5, 60)) {
             Session::flash('error', 'Too many attempts. Try again in an hour.');
             View::redirect('/setup');
         }
-        $expected = (string) Env::get('SETUP_TOKEN', '');
-        if ($expected === '' || !hash_equals($expected, Request::raw('setup_token'))) {
-            RateLimiter::hit('setup:' . Request::ip());
-            Session::flash('error', 'Setup token is incorrect.');
-            View::redirect('/setup');
-        }
+        RateLimiter::hit('setup:' . Request::ip());
         if ((int) DB::value('SELECT COUNT(*) FROM users') > 0) {
             View::redirect('/login');
         }
         $name = Request::input('name');
-        $email = strtolower(Request::input('email'));
-        $password = Request::raw('password');
-        if ($err = self::validateNewUser($name, $email, $password, Request::raw('password_confirmation'))) {
-            Session::flash('error', $err);
+        if ($name === '' || mb_strlen($name) > 120) {
+            Session::flash('error', 'Enter your name.');
             View::redirect('/setup');
         }
-        $id = self::createUser($name, $email, $password, 'admin', true);
-        Audit::record('setup.first_admin_created', 'user', (string) $id, [], $id);
-        Session::flash('success', 'Administrator created. Remove SETUP_TOKEN from .env, then sign in.');
+        $email = strtolower((string) Env::get('SETUP_ADMIN_EMAIL'));
+        // Random unusable password until the owner sets one from the emailed link.
+        $id = self::createUser($name, $email, bin2hex(random_bytes(32)), 'admin', false);
+        $sent = self::sendPasswordSetup($id, $email);
+        Audit::record('setup.first_admin_created', 'user', (string) $id, ['link_sent' => $sent], $id);
+        Session::flash($sent ? 'success' : 'error', $sent
+            ? 'Administrator created. We emailed ' . self::maskEmail($email) . ' a link to choose your password (valid 24 hours). Check spam if it does not arrive.'
+            : 'Administrator created, but the email could not be sent. Fix mail settings, then use "Forgot password" with ' . self::maskEmail($email) . '.');
         View::redirect('/login');
     }
 
-    /** @return array{locked:bool, pending:string[], error:?string} */
+    /** @return array{locked:bool, pending:string[], error:?string, email:?string} */
     private static function setupState(): array
     {
+        $email = Env::get('SETUP_ADMIN_EMAIL');
         try {
             $pending = Migrator::pending();
             $hasUsers = DB::tableExists('users') && (int) DB::value('SELECT COUNT(*) FROM users') > 0;
-            return ['locked' => $hasUsers || Env::get('SETUP_TOKEN') === null, 'pending' => $pending, 'error' => null];
+            $valid = $email !== null && filter_var($email, FILTER_VALIDATE_EMAIL);
+            return ['locked' => $hasUsers || !$valid, 'pending' => $pending, 'error' => null, 'email' => $valid ? self::maskEmail($email) : null];
         } catch (\Throwable $e) {
-            return ['locked' => true, 'pending' => [], 'error' => 'Database connection failed: ' . $e->getMessage()];
+            return ['locked' => true, 'pending' => [], 'error' => 'Database connection failed: ' . $e->getMessage(), 'email' => null];
         }
+    }
+
+    private static function sendPasswordSetup(int $userId, string $email): bool
+    {
+        $token = self::issueToken($userId, 'reset_password', 60 * 24);
+        $link = rtrim((string) Env::get('APP_URL'), '/') . '/reset-password?token=' . $token;
+        return Mailer::send($email, 'Set your AI District password', "Your AI District administrator account is ready.\n\nChoose your password here (valid for 24 hours):\n{$link}\n\nIf you didn't expect this, ignore this email.")['ok'];
+    }
+
+    private static function maskEmail(string $email): string
+    {
+        [$u, $d] = array_pad(explode('@', $email, 2), 2, '');
+        return mb_substr($u, 0, 2) . str_repeat('•', max(1, mb_strlen($u) - 2)) . '@' . $d;
     }
 
     public static function validateNewUser(string $name, string $email, string $password, string $confirm): ?string

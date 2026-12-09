@@ -33,7 +33,8 @@ Copy `.env.example` to `.env` in the repo root (never inside `public/`) and set:
 
 - `APP_URL` = `https://<domain>`
 - `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` = the values from step 1
-- `APP_KEY` and `SETUP_TOKEN` = output of `php bin/keygen.php` (or any 32+ random characters)
+- `APP_KEY` = output of `php bin/keygen.php`
+- `SETUP_ADMIN_EMAIL` = the first administrator's mailbox
 - `MAIL_DRIVER=smtp` with `SMTP_PASSWORD` for `ali@ai-district.com` once that mailbox exists
 
 The app refuses to start unless `DB_DATABASE` ends with `ai_district`.
@@ -42,8 +43,8 @@ The app refuses to start unless `DB_DATABASE` ends with `ai_district`.
 
 With SSH: `php bin/migrate.php`, then `php bin/check-isolation.php` (must print PASS).
 
-Without SSH: open `https://<domain>/setup`, enter the `SETUP_TOKEN`, and create the administrator.
-The setup page runs the migrations itself. Then **delete `SETUP_TOKEN` from `.env`**.
+Without SSH: open `https://<domain>/setup` and enter your name. The page runs the migrations, creates the
+administrator for `SETUP_ADMIN_EMAIL`, and emails a one-time link to choose the password. It locks once a user exists.
 Settings → System shows the isolation check result to admins.
 
 ## 5. Cron jobs (hPanel → Advanced → Cron Jobs)
