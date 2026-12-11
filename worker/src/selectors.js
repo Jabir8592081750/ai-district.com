@@ -16,7 +16,8 @@ export const S = {
   // Search box.
   searchInput: '#topSearchInput, input[aria-label^="Search" i], input[placeholder*="Search" i]',
   // Category tags rendered inside a list item.
-  categoryTag: '[title^="Category" i], [aria-label^="Category" i], [data-category]',
+  // New Outlook renders a category chip as <span title="Search for all messages with the category Working">Working</span>.
+  categoryTag: '[title^="Search for all messages with the category" i], [title^="Category" i], [aria-label^="Category" i], [data-category]',
   // Reply composer (Phase 3). We only ever click Reply / Reply all, never Send.
   replyButton: 'button[aria-label="Reply"], [role="menuitem"][aria-label="Reply"]',
   replyAllButton: 'button[aria-label="Reply all"], [role="menuitem"][aria-label="Reply all"]',

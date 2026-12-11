@@ -149,7 +149,9 @@ export class Outlook {
         const id = n.getAttribute('data-convid') || n.getAttribute('data-item-id') || n.id || '';
         const label = n.getAttribute('aria-label') || '';
         const lines = (n.innerText || '').split('\n').map((s) => s.trim()).filter(Boolean);
-        const cats = [...n.querySelectorAll(catSel)].map((c) => (c.getAttribute('title') || c.getAttribute('aria-label') || c.textContent || '').replace(/^Category:?\s*/i, '').trim()).filter(Boolean);
+        const cats = [...n.querySelectorAll(catSel)].map((c) => (c.getAttribute('title') || c.getAttribute('aria-label') || c.textContent || '').replace(/^(Search for all messages with the category|Category:?)\s*/i, '').trim()).filter(Boolean);
+        const senderEmail = [...n.querySelectorAll('span[title]')].map((e) => e.getAttribute('title')).find((t) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t)) || null;
+        const shownTime = [...n.querySelectorAll('span[title]')].map((e) => e.getAttribute('title')).find((t) => /\d{1,2}\/\d{1,2}\/\d{4}\s+\d{1,2}:\d{2}/.test(t)) || null;
         // New Outlook shows category labels as plain text chips inside the row; a line that is
         // exactly the category name (or an element whose own text is exactly it) means the tag is on.
         const want = String(catName || '').trim().toLowerCase();
@@ -163,6 +165,8 @@ export class Outlook {
         return {
           item_id: id,
           label,
+          senderEmail,
+          shownTime,
           lines,
           categories: cats,
           time,
@@ -182,7 +186,8 @@ export class Outlook {
   /** Turns raw list items into the API shape. Unknown fields stay null rather than guessed. */
   static toEmail(raw) {
     const catSet = new Set((raw.categories || []).map((c) => c.toLowerCase()));
-    const lines = raw.lines.filter((l) => !catSet.has(l.toLowerCase()));
+    // Drop chip lines, folder labels shown in search results, and the time line.
+    const lines = raw.lines.filter((l) => !catSet.has(l.toLowerCase()) && !FOLDER_LABELS.has(l.toLowerCase()) && !/^(\d{1,2}:\d{2}\s?(AM|PM)?|(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b.*|\d{1,2}\/\d{1,2}\/\d{2,4})$/i.test(l));
     const [first, second, third] = lines;
     return {
       item_id: raw.item_id,
@@ -191,7 +196,9 @@ export class Outlook {
       sender_name: first || null,
       subject: second || null,
       preview: lines.slice(2).join(' ').slice(0, 2000) || third || null,
-      received_at: isIso(raw.time) ? raw.time : null,
+      received_at: isIso(raw.time) ? raw.time : parseShown(raw.shownTime),
+      sender_email: raw.senderEmail || null,
+      folder_label: raw.lines.find((l) => FOLDER_LABELS.has(l.toLowerCase())) || null,
       is_unread: raw.unread,
       is_flagged: raw.flagged,
       has_attachments: raw.attachment,
@@ -232,7 +239,7 @@ export class Outlook {
     // Clearing the search is best effort; the caller returns to the Inbox afterwards anyway.
     await box.fill('', { timeout: 3000 }).catch(() => {});
     await box.press('Escape', { timeout: 3000 }).catch(() => {});
-    return { ids: items.map((i) => i.item_id), complete };
+    return { ids: items.map((i) => i.item_id), items, complete };
   }
 
   /**
@@ -379,6 +386,18 @@ export class Outlook {
   async close() {
     await this.ctx?.close().catch(() => {});
   }
+}
+
+const FOLDER_LABELS = new Set(['inbox', 'sent items', 'drafts', 'deleted items', 'archive', 'junk email', 'outbox']);
+
+// "Wed 12/9/2026 9:52 AM" as shown by Outlook, in the mailbox time zone (default Dubai, +04:00).
+function parseShown(t) {
+  const m = t && /(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2})\s*(AM|PM)?/i.exec(t);
+  if (!m) return null;
+  let h = Number(m[4]);
+  if (m[6]) h = (h % 12) + (/pm/i.test(m[6]) ? 12 : 0);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${m[3]}-${p(m[1])}-${p(m[2])}T${p(h)}:${m[5]}:00${process.env.OUTLOOK_TZ_OFFSET || '+04:00'}`;
 }
 
 function normText(s) {

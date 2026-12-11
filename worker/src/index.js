@@ -129,12 +129,16 @@ async function syncInbox(commandId, { full = true } = {}) {
       workingComplete = r.complete;
       if (r.complete) workingKnown = new Set(r.ids);
       if (workingIds.length) {
-        // Re-report those items with the category so additions are registered.
+        // Report Working items with the category so additions are registered. Items further down
+        // the Inbox than the list read above come straight from the search results (Inbox only).
         const byId = new Map(emails.map((e) => [e.item_id, e]));
-        const tagged = workingIds.filter((id) => byId.has(id)).map((id) => ({
-          ...byId.get(id),
-          categories: [...new Set([...(byId.get(id).categories || []), settings?.working_category || 'Working'])],
-        }));
+        const tagged = [];
+        for (const raw of r.items) {
+          const known = byId.get(raw.item_id);
+          const e = known || Outlook.toEmail(raw);
+          if (!known && !raw.lines.some((l) => l.toLowerCase() === 'inbox')) continue; // only root-Inbox hits (not Sent Items, 3CX, RMM...)
+          tagged.push({ ...e, folder: 'Inbox', categories: [...new Set([...(e.categories || []), cat])] });
+        }
         if (tagged.length) await api.syncItems(runId, tagged);
       }
     } catch (err) {
