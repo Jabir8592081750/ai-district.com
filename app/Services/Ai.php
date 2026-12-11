@@ -150,7 +150,7 @@ final class Ai
             'stream' => false,
             'keep_alive' => '30m',
             'format' => $schema,
-            'options' => ['temperature' => 0.3, 'num_ctx' => 8192],
+            'options' => ['temperature' => 0.3, 'num_ctx' => 8192, 'num_predict' => 1200, 'repeat_penalty' => 1.15],
             'messages' => [
                 ['role' => 'system', 'content' => $system . "\n\nReply with one JSON object only, matching this JSON Schema:\n" . json_encode($schema)],
                 ['role' => 'user', 'content' => $user],
