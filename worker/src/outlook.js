@@ -104,9 +104,21 @@ export class Outlook {
     return { state: 'expired', message: `Sign-in was not completed within ${waitMinutes} minutes.` };
   }
 
+  /** New Outlook virtualises the list: scroll with the mouse wheel over it, which works whatever element scrolls. */
+  async scrollList(list) {
+    const box = await list.boundingBox().catch(() => null);
+    if (box) {
+      await this.page.mouse.move(box.x + box.width / 2, box.y + Math.min(box.height - 10, 300));
+      await this.page.mouse.wheel(0, Math.max(400, box.height * 0.8));
+    } else {
+      await list.evaluate((el) => { el.scrollTop += el.clientHeight; });
+    }
+    await this.page.waitForTimeout(900);
+  }
+
   async onInbox() {
     try {
-      return !this.onLoginPage() && /\/mail\/(inbox|0\/inbox)/i.test(new URL(this.page.url()).pathname) && !!(await this.page.$(S.mailboxReady));
+      return !this.onLoginPage() && /^\/mail\/(0\/)?(inbox\/?)?$/i.test(new URL(this.page.url()).pathname) && !!(await this.page.$(S.mailboxReady));
     } catch {
       return false;
     }
@@ -162,8 +174,7 @@ export class Outlook {
       const before = seen.size;
       for (const b of batch) if (b.item_id && !seen.has(b.item_id)) seen.set(b.item_id, b);
       stable = seen.size === before ? stable + 1 : 0;
-      await list.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-      await this.page.waitForTimeout(900);
+      await this.scrollList(list);
     }
     return { items: [...seen.values()].slice(0, maxItems), complete: stable >= 3 };
   }
@@ -211,11 +222,12 @@ export class Outlook {
   async searchCategory(category, maxItems) {
     // Locators re-resolve after Outlook re-renders the search box, unlike element handles.
     const box = this.page.locator(S.searchInput).first();
+    await box.waitFor({ state: 'visible', timeout: 20_000 }).catch(() => {});
     if (!(await box.count())) throw new Error('Search box not found.');
     await box.click();
-    await box.fill(`category:"${category}"`);
+    await box.fill(/\s/.test(category) ? `category:"${category}"` : `category:${category}`);
     await box.press('Enter');
-    await this.page.waitForTimeout(3000);
+    await this.page.waitForTimeout(5000);
     const { items, complete } = await this.readList(maxItems, category);
     // Clearing the search is best effort; the caller returns to the Inbox afterwards anyway.
     await box.fill('', { timeout: 3000 }).catch(() => {});
@@ -316,7 +328,16 @@ export class Outlook {
       out.url = location.pathname;
       return out;
     }, category);
-    return { ok: true, message: 'INSPECT2 ' + JSON.stringify(info, null, 1) };
+    let search = null;
+    try {
+      const r = await this.searchCategory(category, 30);
+      const rowHtml = await this.page.$$eval(S.messageItem, (ns) => ns.slice(0, 2).map((n) => n.outerHTML.replace(/\s(style|class)="[^"]*"/g, '').replace(/<svg[\s\S]*?<\/svg>/g, '<svg/>').replace(/<i [^>]*><\/i>/g, '').slice(0, 3500)));
+      search = { found: r.ids.length, complete: r.complete, url: new URL(this.page.url()).pathname, rows: rowHtml };
+    } catch (e) {
+      search = { error: e.message };
+    }
+    await this.gotoInbox(baseUrl).catch(() => {});
+    return { ok: true, message: 'INSPECT3 ' + JSON.stringify({ ...info, search }, null, 1) };
   }
 
   async findItem(itemId) {
@@ -326,8 +347,7 @@ export class Outlook {
     for (let i = 0; i < 25; i++) {
       const el = await this.page.$(sel);
       if (el) return el;
-      await list.evaluate((el) => { el.scrollTop += el.clientHeight; });
-      await this.page.waitForTimeout(700);
+      await this.scrollList(list);
     }
     return null;
   }

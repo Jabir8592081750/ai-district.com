@@ -14,7 +14,7 @@ export const S = {
   readingHeaderFrom: '[aria-label^="From:" i], [data-testid="SenderPersona"]',
   readingHeaderTo: '[aria-label^="To:" i]',
   // Search box.
-  searchInput: 'input[aria-label="Search"], input[placeholder*="Search" i], #topSearchInput',
+  searchInput: '#topSearchInput, input[aria-label^="Search" i], input[placeholder*="Search" i]',
   // Category tags rendered inside a list item.
   categoryTag: '[title^="Category" i], [aria-label^="Category" i], [data-category]',
   // Reply composer (Phase 3). We only ever click Reply / Reply all, never Send.
