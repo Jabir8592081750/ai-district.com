@@ -4,7 +4,7 @@
 #
 #   bash worker/install/vps-cloudpanel.sh <shared-ssh-ip> [shared-ssh-port]
 #
-# * Creates the CloudPanel site ai-district.com (PHP 8.3) and its own database ai_district
+# * Creates the CloudPanel site ai-district.com (PHP 8.3) and its own database aidistrict
 #   (random password generated here, written only to the private config file).
 # * Copies config, storage and a fresh database backup from the old shared hosting over SSH.
 #   You type the shared-hosting SSH password once at the prompt; it is not saved.
@@ -19,6 +19,7 @@ SHARED_BASE=domains/ai-district.com
 DOMAIN=ai-district.com
 WORKER_DOMAIN=worker.ai-district.com
 SITE_USER=aidistrict
+DB_NAME=aidistrict   # CloudPanel allows letters/digits/hyphens only
 HOME_DIR=/home/$SITE_USER
 APP=$HOME_DIR/htdocs/$DOMAIN
 ENV_FILE=$HOME_DIR/htdocs/ai-district.env
@@ -34,11 +35,15 @@ command -v clpctl >/dev/null || { echo "CloudPanel (clpctl) not found." >&2; exi
 echo "==> 1/7 Copying config, storage and a fresh DB backup from shared hosting"
 echo "    (enter the shared-hosting SSH password when asked)"
 mkdir -p "$IMPORT"; chmod 700 "$IMPORT"
-SOCK=/root/.aid-ssh.sock
-ssh -o StrictHostKeyChecking=accept-new -M -S "$SOCK" -fnNT -p "$SHARED_PORT" "$SHARED_USER@$SHARED_IP"
-trap 'ssh -S "$SOCK" -O exit x 2>/dev/null || true' EXIT
-ssh -S "$SOCK" x "/usr/bin/php $SHARED_BASE/public_html/bin/backup.php"
-ssh -S "$SOCK" x "tar czf - -C $SHARED_BASE ai-district.env ai-district-storage" | tar xzf - -C "$IMPORT"
+if [[ -f "$IMPORT/ai-district.env" ]] && ls "$IMPORT"/ai-district-storage/backups/*.sql.gz >/dev/null 2>&1; then
+  echo "    already copied earlier – reusing $IMPORT"
+else
+  SOCK=/root/.aid-ssh.sock
+  ssh -o StrictHostKeyChecking=accept-new -M -S "$SOCK" -fnNT -p "$SHARED_PORT" "$SHARED_USER@$SHARED_IP"
+  trap 'ssh -S "$SOCK" -O exit x 2>/dev/null || true' EXIT
+  ssh -S "$SOCK" x "/usr/bin/php $SHARED_BASE/public_html/bin/backup.php"
+  ssh -S "$SOCK" x "tar czf - -C $SHARED_BASE ai-district.env ai-district-storage" | tar xzf - -C "$IMPORT"
+fi
 DUMP="$(ls -t "$IMPORT"/ai-district-storage/backups/*.sql.gz | head -1)"
 echo "    latest backup: $DUMP"
 
@@ -49,7 +54,7 @@ if [[ ! -d "$APP" ]]; then
 fi
 DB_PASS="$(rand)"
 if [[ ! -f $HOME_DIR/.aid-db-created ]]; then
-  clpctl db:add --domainName=$DOMAIN --databaseName=ai_district --databaseUserName=$SITE_USER \
+  clpctl db:add --domainName=$DOMAIN --databaseName=$DB_NAME --databaseUserName=$SITE_USER \
     --databaseUserPassword="$DB_PASS"
   touch $HOME_DIR/.aid-db-created
   NEW_DB=1
@@ -65,7 +70,8 @@ git -C "$APP" config --global --add safe.directory "$APP" || true
 echo "==> 4/7 Writing config (outside the web folder)"
 if [[ ! -f "$ENV_FILE" ]]; then
   cp "$IMPORT/ai-district.env" "$ENV_FILE"
-  sed -i "s#^DB_HOST=.*#DB_HOST=127.0.0.1#; s#^DB_DATABASE=.*#DB_DATABASE=ai_district#; s#^DB_USERNAME=.*#DB_USERNAME=$SITE_USER#; s#^STORAGE_PATH=.*#STORAGE_PATH=$STORAGE#" "$ENV_FILE"
+  sed -i "s#^DB_HOST=.*#DB_HOST=127.0.0.1#; s#^DB_DATABASE=.*#DB_DATABASE=$DB_NAME#; s#^DB_REQUIRED_SUFFIX=.*#DB_REQUIRED_SUFFIX=$DB_NAME#; s#^DB_USERNAME=.*#DB_USERNAME=$SITE_USER#; s#^STORAGE_PATH=.*#STORAGE_PATH=$STORAGE#" "$ENV_FILE"
+  grep -q '^DB_REQUIRED_SUFFIX=' "$ENV_FILE" || echo "DB_REQUIRED_SUFFIX=$DB_NAME" >> "$ENV_FILE"
   sed -i "/^DB_PASSWORD=/d" "$ENV_FILE"; echo "DB_PASSWORD=$DB_PASS" >> "$ENV_FILE"
 elif [[ $NEW_DB -eq 1 ]]; then
   sed -i "/^DB_PASSWORD=/d" "$ENV_FILE"; echo "DB_PASSWORD=$DB_PASS" >> "$ENV_FILE"
@@ -76,7 +82,7 @@ chmod 600 "$ENV_FILE"; chmod 700 "$STORAGE"
 
 echo "==> 5/7 Importing database"
 if [[ $NEW_DB -eq 1 ]]; then
-  clpctl db:import --databaseName=ai_district --file="$DUMP"
+  clpctl db:import --databaseName=$DB_NAME --file="$DUMP"
 else
   echo "    database already existed – import skipped (re-run safety)"
 fi
