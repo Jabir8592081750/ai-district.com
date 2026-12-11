@@ -3,7 +3,7 @@ import { Api } from './api.js';
 import { Outlook } from './outlook.js';
 import { startViewer } from './viewer.js';
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 
 loadEnv(process.env.AID_ENV_FILE || new URL('../.env', import.meta.url).pathname);
 const cfg = {
@@ -58,6 +58,14 @@ async function handle(cmd) {
     }
     case 'sync_inbox':
       return syncInbox(cmd.id);
+    case 'save_draft': {
+      const s = await outlook.checkSession(outlookUrl());
+      if (s.state !== 'connected') {
+        await setSession(s.state, s.message);
+        return { ok: false, message: `Outlook is not signed in: ${s.message}` };
+      }
+      return outlook.saveDraft(outlookUrl(), cmd.payload || {});
+    }
     default:
       return { ok: false, message: `Unknown command ${cmd.type}` };
   }

@@ -78,6 +78,10 @@ final class OutlookController
             'title' => $email['subject'] ?: '(no subject)',
             'e' => $email,
             'events' => DB::all('SELECT event, details, created_at FROM email_events WHERE email_id = ? ORDER BY id DESC LIMIT 50', [$email['id']]),
+            'a' => DB::tableExists('email_analyses') ? DB::one('SELECT * FROM email_analyses WHERE email_id = ?', [$email['id']]) : null,
+            'reply' => DB::tableExists('email_replies') ? DB::one('SELECT id, status, version FROM email_replies WHERE email_id = ? ORDER BY version DESC LIMIT 1', [$email['id']]) : null,
+            'canManage' => \App\Core\Auth::can('review_replies', 'manage'),
+            'aiReady' => \App\Services\Ai::configured(),
         ]);
     }
 

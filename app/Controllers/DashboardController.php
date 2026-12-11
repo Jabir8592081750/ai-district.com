@@ -27,7 +27,7 @@ final class DashboardController
                 self::metric('Emails analysed', 'emails', 'work_emails', "SELECT COUNT(*) FROM emails WHERE analysed_at IS NOT NULL"),
                 self::metric('Important emails', 'emails', 'work_emails', "SELECT COUNT(*) FROM emails WHERE is_important = 1"),
                 self::metric('Replies awaiting review', 'email_replies', 'review_replies', "SELECT COUNT(*) FROM email_replies WHERE status = 'Ready for Review'"),
-                self::metric('Unattended emails', 'emails', 'unattended', "SELECT COUNT(*) FROM emails WHERE workflow_status = 'Unattended'"),
+                self::metric('Unattended emails', 'emails', 'unattended', "SELECT COUNT(*) FROM emails WHERE workflow_status IN ('Unattended','Draft Creation Failed')"),
                 self::metric('Outlook drafts created', 'email_replies', 'review_replies', "SELECT COUNT(*) FROM email_replies WHERE status = 'Saved to Outlook Drafts'"),
             ],
             'Schedule' => [
@@ -49,6 +49,7 @@ final class DashboardController
             'sections' => $sections,
             'health' => self::health(),
             'user' => Auth::user(),
+            'report' => DB::tableExists('daily_reports') && Auth::can('reports') ? \App\Services\DailyReport::get((string) DB::value('SELECT MAX(report_date) FROM daily_reports')) : null,
         ]);
     }
 
@@ -94,8 +95,8 @@ final class DashboardController
             $isolation,
             $integration('outlook_web', 'Outlook connection', 'Not connected. Outlook Web integration arrives in Phase 2.'),
             $integration('outlook_sync', 'Last email sync', 'No synchronisation has run yet.'),
-            $integration('ai_providers', 'AI providers', 'No AI provider configured yet (Phase 6).'),
-            $integration('daily_inbox_report', 'Daily 7:30 PM report', 'Scheduled report arrives in Phase 3.'),
+            $integration('ai_providers', 'AI providers', 'No AI provider set up yet. Add an API key in Settings → AI providers.'),
+            $integration('daily_inbox_report', 'Daily 7:30 PM report', 'No report generated yet. It runs daily at the time set in Settings (default 7:30 PM Dubai).'),
             $scheduler,
         ];
     }

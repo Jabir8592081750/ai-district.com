@@ -1,4 +1,4 @@
-<?php use App\Core\View; ?>
+<?php use App\Core\Csrf; use App\Core\View; $deadlines = $a ? (json_decode((string) $a['deadlines'], true) ?: []) : []; $commitments = $a ? (json_decode((string) $a['commitments'], true) ?: []) : []; ?>
 <p><a href="/emails" class="muted">← Work Emails</a></p>
 <section class="panel">
   <dl class="kv">
@@ -17,6 +17,40 @@
     <p class="muted">Only the preview has been read so far: <?= View::e($e['preview'] ?? '') ?></p>
   <?php endif; ?>
 </section>
+<section class="panel">
+  <h3 class="section-title">Sheikha's analysis</h3>
+  <?php if (!$a): ?>
+    <p class="muted"><?= $aiReady ? 'Not analysed yet. New emails are analysed within a few minutes.' : 'Not analysed: no AI provider is set up yet (Settings → AI providers).' ?></p>
+  <?php else: ?>
+  <dl class="kv">
+    <dt>Category</dt><dd><span class="pill"><?= View::e($a['category']) ?></span> · priority <?= View::e($a['priority']) ?><?= $a['is_important'] ? ' · <strong>important</strong>' : '' ?></dd>
+    <dt>Client</dt><dd><?= View::e($a['client'] ?: '—') ?></dd>
+    <dt>Summary</dt><dd><?= View::e($a['summary']) ?></dd>
+    <?php if ($a['important_info']): ?><dt>Important information</dt><dd><?= View::e($a['important_info']) ?></dd><?php endif; ?>
+    <dt>Required action</dt><dd><?= View::e($a['required_action'] ?: 'None') ?></dd>
+    <dt>Reply needed</dt><dd><?= $a['needs_reply'] ? 'Yes' : 'No' ?><?= $a['reply_reason'] ? ' — ' . View::e($a['reply_reason']) : '' ?></dd>
+    <?php if ($a['follow_up_required']): ?><dt>Follow-up</dt><dd>Required</dd><?php endif; ?>
+    <?php if ($deadlines): ?><dt>Deadlines</dt><dd><?php foreach ($deadlines as $d): ?><div><?= View::e($d['description']) ?><?= $d['due'] ? ' — ' . View::e($d['due']) : '' ?></div><?php endforeach; ?></dd><?php endif; ?>
+    <?php if ($commitments): ?><dt>Commitments</dt><dd><?php foreach ($commitments as $c): ?><div><?= View::e($c) ?></div><?php endforeach; ?></dd><?php endif; ?>
+    <?php if ($a['meeting_change']): ?><dt>Meeting change</dt><dd><?= View::e($a['meeting_change']) ?></dd><?php endif; ?>
+    <dt>Next step</dt><dd><?= View::e($a['recommended_next_step'] ?: '—') ?></dd>
+    <dt>Analysed by</dt><dd class="muted small"><?= View::e($a['model']) ?> · confidence <?= View::e($a['confidence']) ?> · <?= View::dt($a['updated_at']) ?></dd>
+  </dl>
+  <?php endif; ?>
+  <?php if ($reply): ?><p>Suggested reply: <a href="/replies/<?= (int) $reply['id'] ?>">version <?= (int) $reply['version'] ?> (<?= View::e($reply['status']) ?>)</a></p><?php endif; ?>
+  <?php if ($canManage && $aiReady): ?>
+  <div class="row-actions">
+    <form method="post" action="/emails/<?= (int) $e['id'] ?>/analyse"><?= Csrf::field() ?><button class="btn" type="submit"><?= $a ? 'Analyse again' : 'Analyse now' ?></button></form>
+    <?php if (!$reply || in_array($reply['status'], ['Rejected', 'Superseded'], true)): ?>
+    <form method="post" action="/emails/<?= (int) $e['id'] ?>/suggest-reply"><?= Csrf::field() ?><button class="btn" type="submit">Suggest a reply</button></form>
+    <?php endif; ?>
+    <?php if (!in_array($e['workflow_status'], ['Completed', 'Saved to Outlook Drafts'], true)): ?>
+    <form method="post" action="/emails/<?= (int) $e['id'] ?>/complete"><?= Csrf::field() ?><button class="btn" type="submit">Mark completed</button></form>
+    <?php endif; ?>
+  </div>
+  <?php endif; ?>
+</section>
+
 <section class="panel">
   <h3 class="section-title">History</h3>
   <?php if (!$events): ?><p class="muted">No events.</p><?php else: ?>

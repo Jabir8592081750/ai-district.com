@@ -106,6 +106,19 @@ final class Outlook
               WHERE id = ? AND worker_id = ? AND status = 'claimed'",
             [$ok ? 'succeeded' : 'failed', $message !== null ? mb_substr($message, 0, 2000) : null, $commandId, $workerId]
         );
+        $cmd = DB::one('SELECT * FROM worker_commands WHERE id = ?', [$commandId]);
+        if ($cmd && $cmd['type'] === 'save_draft' && in_array($cmd['status'], ['succeeded', 'failed'], true)) {
+            EmailIntelligence::onDraftResult($cmd, $cmd['status'] === 'succeeded', $message);
+        }
+    }
+
+    /** Commands that ran out of attempts must not leave a reply stuck in "Saving to Outlook". */
+    public static function failStaleDrafts(): void
+    {
+        foreach (DB::all("SELECT r.id, c.id AS cid FROM email_replies r JOIN worker_commands c ON c.id = r.command_id WHERE r.status = 'Saving to Outlook' AND c.status IN ('failed','cancelled')") as $r) {
+            $cmd = DB::one('SELECT * FROM worker_commands WHERE id = ?', [$r['cid']]);
+            EmailIntelligence::onDraftResult($cmd, false, $cmd['result_message'] ?: 'The draft command was cancelled.');
+        }
     }
 
     /** Settings the worker needs; nothing secret. */

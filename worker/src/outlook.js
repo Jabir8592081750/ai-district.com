@@ -204,9 +204,124 @@ export class Outlook {
     return { ids: items.map((i) => i.item_id), complete };
   }
 
+  /**
+   * Phase 3: create a reply draft for an approved reply and verify it in Drafts.
+   * Steps: dedupe check in Drafts -> open original -> recheck Working category ->
+   * Reply / Reply all -> insert text -> add missing recipients -> save (Ctrl+S) -> verify.
+   * Never clicks Send and never presses Ctrl+Enter; send requests are also blocked at the network layer.
+   */
+  async saveDraft(baseUrl, p) {
+    const base = baseUrl.replace(/\/+$/, '');
+    const subj = normSubject(p.subject || '');
+    const marker = normText(p.marker || '').slice(0, 40);
+
+    if (await this.findDraft(base, subj, marker)) {
+      return { ok: true, message: 'A matching draft is already in Drafts, so no duplicate was created.' };
+    }
+
+    await this.gotoInbox(base);
+    let item = await this.findItem(p.item_id);
+    if (!item) return { ok: false, message: 'The original email was not found in the Inbox (moved or deleted?).' };
+
+    // Recheck the Working category right before drafting.
+    const cat = (p.working_category || 'Working').toLowerCase();
+    const tags = await item.$$eval(S.categoryTag, (ns) => ns.map((c) => (c.getAttribute('title') || c.getAttribute('aria-label') || c.textContent || '').replace(/^Category:?\s*/i, '').trim().toLowerCase())).catch(() => []);
+    if (!tags.includes(cat)) {
+      const r = await this.searchCategory(p.working_category || 'Working', 500).catch(() => null);
+      if (r && r.complete && !r.ids.includes(p.item_id)) {
+        await this.gotoInbox(base).catch(() => {});
+        return { ok: false, message: 'WORKING_REMOVED: the Working category is no longer on this email in Outlook.' };
+      }
+      await this.gotoInbox(base);
+      item = await this.findItem(p.item_id);
+      if (!item) return { ok: false, message: 'The original email was not found in the Inbox (moved or deleted?).' };
+    }
+
+    await item.click();
+    await this.page.waitForSelector(S.readingBody, { timeout: 20_000 }).catch(() => null);
+    const btn = this.page.locator(p.reply_mode === 'reply_all' ? S.replyAllButton : S.replyButton).first();
+    if (!(await btn.count())) return { ok: false, message: `Could not find the ${p.reply_mode === 'reply_all' ? 'Reply all' : 'Reply'} button (Outlook layout may have changed).` };
+    await btn.click();
+
+    const body = this.page.locator(S.composeBody).first();
+    await body.waitFor({ timeout: 20_000 }).catch(() => {});
+    if (!(await body.count())) return { ok: false, message: 'The reply editor did not open.' };
+    await body.click();
+    await this.page.keyboard.press('Control+Home');
+    const lines = String(p.body || '').replace(/\r\n/g, '\n').split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i]) await this.page.keyboard.insertText(lines[i]);
+      await this.page.keyboard.press('Enter'); // plain Enter = new line; never Ctrl+Enter
+    }
+
+    // Add approved recipients that Outlook's Reply / Reply all did not already include.
+    await this.addMissing(S.toWell, p.to || []);
+    if ((p.cc || []).length) {
+      if (!(await this.page.locator(S.ccWell).count())) await this.page.locator(S.ccToggle).first().click().catch(() => {});
+      await this.addMissing(S.ccWell, p.cc);
+    }
+
+    await body.click();
+    await this.page.keyboard.press('Control+s'); // Outlook: save draft
+    await this.page.waitForTimeout(4000);
+
+    const found = await this.findDraft(base, subj, marker);
+    await this.gotoInbox(base).catch(() => {});
+    return found
+      ? { ok: true, message: 'Draft saved and found in the Drafts folder.' }
+      : { ok: false, message: 'Outlook did not show the draft in the Drafts folder after saving. Check Drafts before retrying.' };
+  }
+
+  async findItem(itemId) {
+    const sel = `[role="option"][data-convid="${cssEscape(itemId)}"]`;
+    const list = await this.page.waitForSelector(S.messageList, { timeout: 30_000 }).catch(() => null);
+    if (!list) return null;
+    for (let i = 0; i < 25; i++) {
+      const el = await this.page.$(sel);
+      if (el) return el;
+      await list.evaluate((el) => { el.scrollTop += el.clientHeight; });
+      await this.page.waitForTimeout(700);
+    }
+    return null;
+  }
+
+  async findDraft(base, subj, marker) {
+    await this.start();
+    await this.page.goto(`${base}/mail/drafts`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    const list = await this.page.waitForSelector(S.messageList, { timeout: 30_000 }).catch(() => null);
+    if (!list) return false;
+    await this.page.waitForTimeout(1500);
+    const texts = await this.page.$$eval(S.messageItem, (ns) => ns.slice(0, 60).map((n) => `${n.getAttribute('aria-label') || ''} ${n.innerText || ''}`));
+    return texts.map(normText).some((t) => t.includes(subj) && (!marker || t.includes(marker.slice(0, 30))));
+  }
+
+  async addMissing(wellSel, addresses) {
+    const well = this.page.locator(wellSel).first();
+    if (!(await well.count())) return;
+    const present = ((await well.innerText().catch(() => '')) + ' ' + (await well.getAttribute('aria-label').catch(() => '') || '')).toLowerCase();
+    for (const a of addresses) {
+      if (present.includes(String(a).toLowerCase())) continue;
+      const input = well.locator('input, [contenteditable="true"]').first();
+      await ((await input.count()) ? input : well).click();
+      await this.page.keyboard.insertText(String(a));
+      await this.page.keyboard.press('Enter'); // resolves the address in the recipient box
+      await this.page.waitForTimeout(500);
+    }
+  }
+
   async close() {
     await this.ctx?.close().catch(() => {});
   }
+}
+
+function normText(s) {
+  return String(s).replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+function normSubject(s) {
+  let t = String(s).trim();
+  while (/^(re|fw|fwd|aw|wg|tr)\s*:\s*/i.test(t)) t = t.replace(/^(re|fw|fwd|aw|wg|tr)\s*:\s*/i, '');
+  return normText(t);
 }
 
 function isIso(s) {

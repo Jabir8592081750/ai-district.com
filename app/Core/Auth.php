@@ -150,6 +150,21 @@ final class Auth
         return (bool) DB::value("SELECT {$col} FROM role_permissions WHERE role = ? AND module = ?", [$u['role'], $module]);
     }
 
+    /** Same rule as can(), for a given user id (used by the scheduler, where nobody is signed in). */
+    public static function userCan(int $userId, string $module, string $level = 'view'): bool
+    {
+        $u = DB::one("SELECT id, role FROM users WHERE id = ? AND status = 'active'", [$userId]);
+        if (!$u) {
+            return false;
+        }
+        if ($u['role'] === 'admin') {
+            return true;
+        }
+        $col = $level === 'manage' ? 'can_manage' : 'can_view';
+        $override = DB::value("SELECT {$col} FROM user_permissions WHERE user_id = ? AND module = ?", [$userId, $module]);
+        return $override !== null ? (bool) $override : (bool) DB::value("SELECT {$col} FROM role_permissions WHERE role = ? AND module = ?", [$u['role'], $module]);
+    }
+
     public static function validatePassword(string $password): ?string
     {
         if (strlen($password) < 12) {

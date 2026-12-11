@@ -7,6 +7,15 @@
   </div>
 </section>
 
+<?php if (!empty($report)): $t = $report['totals']; ?>
+<section class="panel">
+  <h3 class="section-title">Daily Inbox Overview · <?= View::e((new DateTimeImmutable($report['report_date']))->format('j M Y')) ?>
+    <span class="pill s-<?= $report['status'] === 'complete' ? 'connected' : 'error' ?>"><?= View::e($report['status']) ?></span></h3>
+  <p><?= View::e($report['summary_text']) ?> <a href="/reports/<?= View::e($report['report_date']) ?>">Open report</a></p>
+  <?php foreach (array_slice($report['failures'], 0, 3) as $f): ?><div class="text-error small"><?= View::e($f) ?></div><?php endforeach; ?>
+</section>
+<?php endif; ?>
+
 <section class="panel">
   <h3 class="section-title">System health</h3>
   <div class="health-list">

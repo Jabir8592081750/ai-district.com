@@ -29,6 +29,7 @@ final class SettingsController
             'system' => Auth::isAdmin() ? self::systemInfo() : null,
             'workers' => Auth::isAdmin() && DB::tableExists('workers') ? DB::all('SELECT * FROM workers ORDER BY id DESC') : [],
             'newWorkerToken' => Session::flash('worker_token'),
+            'ai' => Auth::isAdmin() && DB::tableExists('ai_providers') ? self::aiInfo() : null,
         ]);
     }
 
@@ -146,6 +147,110 @@ final class SettingsController
         Audit::record('settings.worker_view_url', 'settings', null, ['url' => $url]);
         Session::flash('success', 'Worker screen address saved.');
         View::redirect('/settings#worker');
+    }
+
+    // ---- AI providers (Phase 3) --------------------------------------------------
+
+    private static function aiInfo(): array
+    {
+        $rows = [];
+        foreach (DB::all('SELECT *, api_key_enc IS NOT NULL AS has_key FROM ai_providers') as $r) {
+            unset($r['api_key_enc']);
+            $rows[$r['provider']] = $r;
+        }
+        return [
+            'providers' => $rows,
+            'usage' => DB::all("SELECT provider, model, COUNT(*) AS calls, SUM(ok = 0) AS failed, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens, SUM(cost_usd) AS cost, SUM(cost_usd IS NULL AND ok = 1) AS untracked
+                                  FROM ai_usage WHERE created_at > UTC_TIMESTAMP() - INTERVAL 30 DAY GROUP BY provider, model ORDER BY provider, model"),
+        ];
+    }
+
+    /** Admin: save one provider. A blank key field keeps the stored key; the key is never shown again. */
+    public static function aiProvider(array $p): void
+    {
+        $provider = $p['provider'];
+        $def = \App\Services\Ai::PROVIDERS[$provider] ?? null;
+        if (!$def) {
+            View::redirect('/settings#ai');
+        }
+        $row = DB::one('SELECT id, api_key_enc, model FROM ai_providers WHERE provider = ?', [$provider]);
+        $key = trim(Request::raw('api_key'));
+        $model = mb_substr(Request::input('model') ?: ($row['model'] ?? $def['default_model']), 0, 100);
+        $enabled = Request::input('enabled') === '1' ? 1 : 0;
+        $priority = max(1, min(99, (int) (Request::input('priority') ?: 10)));
+        if ($key !== '' && (strlen($key) < 20 || strlen($key) > 300 || preg_match('/\s/', $key))) {
+            Session::flash('error', 'That does not look like an API key. Paste the whole key without spaces.');
+            View::redirect('/settings#ai');
+        }
+        if ($enabled && $model === '') {
+            Session::flash('error', 'Enter the model name for ' . $def['label'] . '.');
+            View::redirect('/settings#ai');
+        }
+        $remove = Request::input('remove_key') === '1';
+        $enc = $remove ? null : ($key !== '' ? \App\Core\Crypto::encrypt($key) : ($row['api_key_enc'] ?? null));
+        $hint = $remove ? null : ($key !== '' ? substr($key, -4) : null);
+        if ($enabled && !$enc) {
+            Session::flash('error', 'Add an API key before switching ' . $def['label'] . ' on.');
+            View::redirect('/settings#ai');
+        }
+        DB::run(
+            'INSERT INTO ai_providers (provider, label, api_key_enc, key_hint, model, is_enabled, priority, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())
+             ON DUPLICATE KEY UPDATE api_key_enc = VALUES(api_key_enc), key_hint = COALESCE(VALUES(key_hint), IF(VALUES(api_key_enc) IS NULL, NULL, key_hint)),
+               model = VALUES(model), is_enabled = VALUES(is_enabled), priority = VALUES(priority), updated_by = VALUES(updated_by), updated_at = VALUES(updated_at)',
+            [$provider, $def['label'], $enc, $hint, $model, $enabled, $priority, Auth::id()]
+        );
+        Audit::record('settings.ai_provider_saved', 'ai_provider', $provider, ['model' => $model, 'enabled' => $enabled, 'priority' => $priority, 'key_changed' => $key !== '' || $remove]);
+        self::aiIntegrationStatus();
+        Session::flash('success', $def['label'] . ' saved.' . ($key !== '' ? ' The key is stored encrypted and will not be shown again.' : ''));
+        View::redirect('/settings#ai');
+    }
+
+    /** Admin: send a tiny request to check the key and model work. */
+    public static function aiTest(array $p): void
+    {
+        $row = DB::one('SELECT id, label FROM ai_providers WHERE provider = ?', [$p['provider']]);
+        if (!$row) {
+            Session::flash('error', 'Save the provider first.');
+            View::redirect('/settings#ai');
+        }
+        $schema = ['type' => 'object', 'additionalProperties' => false, 'required' => ['status'], 'properties' => ['status' => ['type' => 'string']]];
+        try {
+            $r = \App\Services\Ai::json('connection_test', 'You check that an API connection works.', 'Reply with {"status": "ok"}.', $schema, 'low', (int) $row['id']);
+            Session::flash('success', $row['label'] . ' works (model ' . $r['model'] . ').');
+        } catch (\Throwable $e) {
+            Session::flash('error', $row['label'] . ' test failed: ' . $e->getMessage());
+        }
+        self::aiIntegrationStatus();
+        View::redirect('/settings#ai');
+    }
+
+    public static function aiOptions(): void
+    {
+        $enabled = Request::input('ai_analysis_enabled') === '1' ? '1' : '0';
+        $days = (string) max(1, min(30, (int) Request::input('ai_analysis_lookback_days')));
+        foreach (['ai_analysis_enabled' => $enabled, 'ai_analysis_lookback_days' => $days] as $k => $v) {
+            DB::run(
+                'INSERT INTO settings (setting_key, setting_value, updated_by, updated_at) VALUES (?, ?, ?, UTC_TIMESTAMP())
+                 ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by), updated_at = VALUES(updated_at)',
+                [$k, $v, Auth::id()]
+            );
+        }
+        Audit::record('settings.ai_options', 'settings', null, ['analysis_enabled' => $enabled, 'lookback_days' => $days]);
+        Session::flash('success', 'Email analysis settings saved.');
+        View::redirect('/settings#ai');
+    }
+
+    private static function aiIntegrationStatus(): void
+    {
+        $on = \App\Services\Ai::enabledProviders();
+        if (!$on) {
+            \App\Services\Outlook::setIntegration('ai_providers', 'disconnected', 'No AI provider switched on. Add an API key in Settings → AI providers.');
+            return;
+        }
+        $first = $on[0];
+        $bad = $first['last_error_at'] && (!$first['last_ok_at'] || $first['last_error_at'] > $first['last_ok_at']);
+        \App\Services\Outlook::setIntegration('ai_providers', $bad ? 'error' : 'connected',
+            count($on) . ' provider(s) on. Main: ' . $first['label'] . ' (' . $first['model'] . ')' . ($bad ? '. Last call failed: ' . $first['last_error'] : ''), !$bad);
     }
 
     /** Admin: apply pending migrations from the browser (for plans without SSH). */

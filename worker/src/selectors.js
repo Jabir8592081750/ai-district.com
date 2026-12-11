@@ -17,6 +17,13 @@ export const S = {
   searchInput: 'input[aria-label="Search"], input[placeholder*="Search" i], #topSearchInput',
   // Category tags rendered inside a list item.
   categoryTag: '[title^="Category" i], [aria-label^="Category" i], [data-category]',
+  // Reply composer (Phase 3). We only ever click Reply / Reply all, never Send.
+  replyButton: 'button[aria-label="Reply"], [role="menuitem"][aria-label="Reply"]',
+  replyAllButton: 'button[aria-label="Reply all"], [role="menuitem"][aria-label="Reply all"]',
+  composeBody: 'div[contenteditable="true"][aria-label*="Message body" i], div[contenteditable="true"][role="textbox"]',
+  toWell: '[aria-label="To"], div[role="textbox"][aria-label^="To" i]',
+  ccWell: '[aria-label="Cc"], div[role="textbox"][aria-label^="Cc" i]',
+  ccToggle: 'button[aria-label="Cc"], button:has-text("Cc")',
 };
 
 // Any outgoing request whose body contains one of these markers is a send attempt.

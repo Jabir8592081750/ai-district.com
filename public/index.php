@@ -10,6 +10,8 @@ require dirname(__DIR__) . '/app/bootstrap.php';
 
 use App\Controllers\AuthController;
 use App\Controllers\DashboardController;
+use App\Controllers\IntelligenceController;
+use App\Controllers\ReplyController;
 use App\Controllers\ModuleController;
 use App\Controllers\NotificationController;
 use App\Controllers\OutlookController;
@@ -83,6 +85,31 @@ $r->post('/emails/sync', fn() => OutlookController::command('sync_inbox'), ['mod
 $r->post('/settings/workers', fn() => SettingsController::createWorker(), $admin);
 $r->post('/settings/workers/revoke', fn() => SettingsController::revokeWorker(), $admin);
 $r->post('/settings/worker-view', fn() => SettingsController::workerView(), $admin);
+
+$r->post('/settings/ai/{provider}', fn($p) => SettingsController::aiProvider($p), $admin);
+$r->post('/settings/ai/{provider}/test', fn($p) => SettingsController::aiTest($p), $admin);
+$r->post('/settings/ai-options', fn() => SettingsController::aiOptions(), $admin);
+
+// Phase 3: Email Intelligence
+$rr = ['module' => 'review_replies', 'level' => 'manage'];
+$r->post('/emails/{id}/analyse', fn($p) => ReplyController::emailAction($p, 'analyse'), $rr);
+$r->post('/emails/{id}/suggest-reply', fn($p) => ReplyController::emailAction($p, 'suggest'), $rr);
+$r->post('/emails/{id}/complete', fn($p) => ReplyController::emailAction($p, 'complete'), ['module' => 'work_emails', 'level' => 'manage']);
+$r->get('/replies', fn() => ReplyController::index(), ['module' => 'review_replies']);
+$r->get('/replies/{id}', fn($p) => ReplyController::show($p), ['module' => 'review_replies']);
+foreach (['save', 'approve', 'reject', 'regenerate', 'draft'] as $act) {
+    $r->post('/replies/{id}/' . $act, fn($p) => ReplyController::action($p, $act), $rr);
+}
+$r->get('/unattended', fn() => IntelligenceController::unattended(), ['module' => 'unattended']);
+$r->post('/unattended/retry-all', fn() => IntelligenceController::retry([]), ['module' => 'unattended', 'level' => 'manage']);
+$r->post('/unattended/{id}/retry', fn($p) => IntelligenceController::retry($p), ['module' => 'unattended', 'level' => 'manage']);
+$r->post('/unattended/{id}/dismiss', fn($p) => IntelligenceController::dismiss($p), ['module' => 'unattended', 'level' => 'manage']);
+$r->get('/workflows', fn() => IntelligenceController::workflows(), ['module' => 'workflow_history']);
+$r->get('/reports', fn() => IntelligenceController::reports(), ['module' => 'reports']);
+$r->post('/reports/generate', fn() => IntelligenceController::generate(), ['module' => 'reports', 'level' => 'manage']);
+$r->get('/reports/{date}', fn($p) => IntelligenceController::report($p), ['module' => 'reports']);
+$r->get('/reports/{date}/pdf', fn($p) => IntelligenceController::export($p, 'pdf'), ['module' => 'reports']);
+$r->get('/reports/{date}/xlsx', fn($p) => IntelligenceController::export($p, 'xlsx'), ['module' => 'reports']);
 
 // Worker API (token auth, no session/CSRF)
 $api = ['auth' => false, 'csrf' => false];

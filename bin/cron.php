@@ -114,8 +114,57 @@ $jobs = [
             return ['status' => 'success', 'message' => 'Worker offline'];
         },
     ],
-    // Phase 3 adds 'inbox.daily_report' due at 19:30 Asia/Dubai.
+    // Phase 3: analyse new emails and suggest replies for Working emails.
+    'email.ai_queue' => [
+        'due' => fn(DateTimeImmutable $n) => DB::tableExists('email_analyses') ? $n->format('Y-m-d H:') . str_pad((string) (intdiv((int) $n->format('i'), 5) * 5), 2, '0', STR_PAD_LEFT) : null,
+        'run' => function (): array {
+            Outlook::failStaleDrafts();
+            return App\Services\EmailIntelligence::runQueue(230);
+        },
+    ],
+    // Phase 3: fresh sync shortly before the daily report, so its totals are current.
+    'inbox.pre_report_sync' => [
+        'due' => function (DateTimeImmutable $n): ?string {
+            [$h, $m] = array_map('intval', explode(':', reportTime()));
+            $at = $n->setTime($h, $m)->modify('-20 minutes');
+            return $n >= $at && $n < $at->modify('+20 minutes') ? $n->format('Y-m-d') : null;
+        },
+        'run' => function (): array {
+            if ((Outlook::integration('outlook_web')['status'] ?? null) !== 'connected') {
+                return ['status' => 'success', 'message' => 'Skipped: Outlook not connected (the report will say so)'];
+            }
+            return ['status' => 'success', 'message' => 'Queued sync command ' . Outlook::queue('sync_inbox')];
+        },
+    ],
+    // Phase 3: Daily Inbox Overview at the configured time (default 19:30 Asia/Dubai).
+    'inbox.daily_report' => [
+        'due' => function (DateTimeImmutable $n): ?string {
+            if (!DB::tableExists('daily_reports')) {
+                return null;
+            }
+            [$h, $m] = array_map('intval', explode(':', reportTime()));
+            return $n >= $n->setTime($h, $m) ? $n->format('Y-m-d') : null;
+        },
+        'run' => function () use ($now): array {
+            // Give the pre-report sync and analysis a last chance to finish.
+            App\Services\EmailIntelligence::runQueue(150);
+            $date = $now->format('Y-m-d');
+            $r = App\Services\DailyReport::generate($date);
+            foreach (DB::all("SELECT id FROM users WHERE status = 'active'") as $u) {
+                if (App\Core\Auth::userCan((int) $u['id'], 'reports')) {
+                    NotificationController::notify((int) $u['id'], 'report.daily', 'Daily Inbox Overview ready' . ($r['status'] === 'incomplete' ? ' (incomplete)' : ''), (string) $r['summary_text'], '/reports/' . $date, $r['status'] === 'complete' ? 'info' : 'warning');
+                }
+            }
+            return ['status' => 'success', 'message' => "Report {$date}: {$r['status']}"];
+        },
+    ],
 ];
+
+function reportTime(): string
+{
+    $t = (string) DB::value("SELECT setting_value FROM settings WHERE setting_key = 'daily_inbox_report_time'");
+    return preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $t) ? $t : '19:30';
+}
 
 foreach ($jobs as $name => $job) {
     $slot = ($job['due'])($now);

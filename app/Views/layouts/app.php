@@ -21,7 +21,7 @@ $error = Session::flash('error');
 <meta name="csrf-token" content="<?= View::e(Csrf::token()) ?>">
 <meta name="theme-color" content="#0a0a0a">
 <title><?= View::e($title ?? 'AI District') ?> · AI District</title>
-<link rel="stylesheet" href="/assets/app.css?v=1">
+<link rel="stylesheet" href="/assets/app.css?v=3">
 <link rel="icon" href="/assets/logo.svg" type="image/svg+xml">
 <script src="/assets/app.js?v=1" defer></script>
 </head>

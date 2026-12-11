@@ -5,7 +5,7 @@ $excluded = implode(', ', json_decode($settings['inbox_excluded_folders'] ?? '[]
   <a href="#profile" class="tab">Profile</a>
   <a href="#security" class="tab">Security</a>
   <a href="#inbox" class="tab">Inbox Intelligence</a>
-  <?php if ($system): ?><a href="#worker" class="tab">Outlook worker</a><a href="#system" class="tab">System</a><?php endif; ?>
+  <?php if ($system): ?><a href="#ai" class="tab">AI providers</a><a href="#worker" class="tab">Outlook worker</a><a href="#system" class="tab">System</a><?php endif; ?>
 </div>
 
 <section class="panel" id="profile">
@@ -57,7 +57,7 @@ $excluded = implode(', ', json_decode($settings['inbox_excluded_folders'] ?? '[]
 
 <section class="panel" id="inbox">
   <h3 class="section-title">Inbox Intelligence</h3>
-  <p class="muted small">These settings are stored now and used when the Outlook integration arrives in Phases 2 and 3. Only the main Inbox is analysed; the folders below are always excluded.</p>
+  <p class="muted small">Only the main Inbox is read and analysed; the folders below are always excluded. The Daily Inbox Overview is created at the time below.</p>
   <?php if (Auth::can('settings', 'manage')): ?>
   <form method="post" action="/settings/inbox" class="form two-col">
     <?= Csrf::field() ?>
@@ -76,10 +76,61 @@ $excluded = implode(', ', json_decode($settings['inbox_excluded_folders'] ?? '[]
   <?php endif; ?>
 </section>
 
+<?php if ($system && $ai !== null): ?>
+<section class="panel" id="ai">
+  <h3 class="section-title">AI providers</h3>
+  <p class="muted small">Sheikha uses these to analyse emails and suggest replies. Providers are tried in priority order (1 first); if one fails, the next one is used. Paste your API key yourself: it is stored encrypted and never shown again. Anthropic Claude is the default; <code>claude-opus-5-5</code> is the most capable, <code>claude-sonnet-5-5</code> and <code>claude-haiku-5-5</code> cost less.</p>
+  <?php foreach (\App\Services\Ai::PROVIDERS as $key => $def): $row = $ai['providers'][$key] ?? null; ?>
+  <form method="post" action="/settings/ai/<?= $key ?>" class="form two-col provider-form">
+    <?= Csrf::field() ?>
+    <div class="span-2"><strong><?= View::e($def['label']) ?></strong>
+      <?php if ($row && $row['is_enabled']): ?><span class="pill s-connected">On</span><?php else: ?><span class="pill">Off</span><?php endif; ?>
+      <?php if ($row && $row['has_key']): ?><span class="muted small">key …<?= View::e($row['key_hint'] ?? '????') ?></span><?php endif; ?>
+      <?php if ($row && $row['last_ok_at']): ?><span class="muted small">· last worked <?= View::dt($row['last_ok_at']) ?></span><?php endif; ?>
+      <?php if ($row && $row['last_error'] && (!$row['last_ok_at'] || $row['last_error_at'] > $row['last_ok_at'])): ?><div class="text-error small">Last error: <?= View::e($row['last_error']) ?></div><?php endif; ?>
+    </div>
+    <label>API key<input type="password" name="api_key" autocomplete="off" placeholder="<?= $row && $row['has_key'] ? 'Saved. Leave blank to keep it.' : 'Paste the key' ?>"></label>
+    <label>Model<input type="text" name="model" list="models-<?= $key ?>" value="<?= View::e($row['model'] ?? $def['default_model']) ?>" placeholder="Model name from the provider" maxlength="100">
+      <datalist id="models-<?= $key ?>"><?php foreach ($def['models'] as $m): ?><option value="<?= View::e($m) ?>"><?php endforeach; ?></datalist></label>
+    <label>Priority<input type="number" name="priority" min="1" max="99" value="<?= (int) ($row['priority'] ?? ($key === 'anthropic' ? 1 : 10)) ?>"></label>
+    <label>Status<select name="enabled"><option value="1"<?= $row && $row['is_enabled'] ? ' selected' : '' ?>>On</option><option value="0"<?= !$row || !$row['is_enabled'] ? ' selected' : '' ?>>Off</option></select></label>
+    <div class="row-actions span-2">
+      <button class="btn primary" type="submit">Save</button>
+      <?php if ($row && $row['has_key']): ?>
+        <button class="btn" type="submit" formaction="/settings/ai/<?= $key ?>/test">Test connection</button>
+        <label class="inline"><input type="checkbox" name="remove_key" value="1"> Remove saved key</label>
+      <?php endif; ?>
+    </div>
+  </form>
+  <?php endforeach; ?>
+
+  <h3 class="section-title">Email analysis</h3>
+  <form method="post" action="/settings/ai-options" class="form two-col">
+    <?= Csrf::field() ?>
+    <label>Analyse new emails automatically<select name="ai_analysis_enabled"><option value="1"<?= ($settings['ai_analysis_enabled'] ?? '1') === '1' ? ' selected' : '' ?>>Yes</option><option value="0"<?= ($settings['ai_analysis_enabled'] ?? '1') === '0' ? ' selected' : '' ?>>No (paused)</option></select></label>
+    <label>Look back (days)<input type="number" name="ai_analysis_lookback_days" min="1" max="30" value="<?= (int) ($settings['ai_analysis_lookback_days'] ?? 3) ?>"><small class="muted">Older emails are not analysed automatically (saves cost). Working emails are always analysed.</small></label>
+    <div><button class="btn primary" type="submit">Save</button></div>
+  </form>
+
+  <h3 class="section-title">Usage (last 30 days)</h3>
+  <?php if (!$ai['usage']): ?><p class="muted">No AI calls yet.</p><?php else: ?>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Provider</th><th>Model</th><th>Calls</th><th>Failed</th><th>Input tokens</th><th>Output tokens</th><th>Est. cost (USD)</th></tr></thead>
+    <tbody><?php foreach ($ai['usage'] as $u): ?>
+      <tr><td><?= View::e($u['provider']) ?></td><td><?= View::e($u['model']) ?></td><td><?= (int) $u['calls'] ?></td><td><?= (int) $u['failed'] ?></td>
+        <td><?= number_format((int) $u['input_tokens']) ?></td><td><?= number_format((int) $u['output_tokens']) ?></td>
+        <td><?= $u['cost'] !== null ? '$' . number_format((float) $u['cost'], 2) : '' ?><?= (int) $u['untracked'] ? ' <span class="muted small">(price not tracked for this model)</span>' : '' ?></td></tr>
+    <?php endforeach; ?></tbody>
+  </table></div>
+  <p class="muted small">Costs are estimates from token counts and list prices; your provider's bill is authoritative.</p>
+  <?php endif; ?>
+</section>
+<?php endif; ?>
+
 <?php if ($system): ?>
 <section class="panel" id="worker">
   <h3 class="section-title">Outlook browser worker</h3>
-  <p class="muted small">The worker is a separate machine that runs a visible Outlook Web browser you sign in to yourself. It reads your root Inbox and, from Phase 3, saves drafts. It never clicks Send and never receives database credentials.</p>
+  <p class="muted small">The worker is a separate machine that runs a visible Outlook Web browser you sign in to yourself. It reads your root Inbox and saves approved replies as drafts. It never clicks Send and never receives database credentials.</p>
   <?php if ($newWorkerToken): ?>
     <div class="alert success">
       <strong>Pairing token (shown once):</strong>
