@@ -91,6 +91,7 @@ TXT;
     /** Cron entry point. Analyses waiting emails and drafts replies within a time budget. */
     public static function runQueue(int $budgetSeconds = 230): array
     {
+        self::queueMissingThreads();
         if ((string) DB::value("SELECT setting_value FROM settings WHERE setting_key = 'ai_analysis_enabled'") === '0') {
             return ['status' => 'success', 'message' => 'Skipped: email analysis is switched off in Settings'];
         }
@@ -113,6 +114,7 @@ TXT;
                   WHERE analysed_at IS NULL AND workflow_status = 'New' AND ai_attempts < 3
                     AND (has_working_category = 1 OR id IN (SELECT email_id FROM email_events WHERE event = 'email.retry' AND created_at > UTC_TIMESTAMP() - INTERVAL 1 DAY) OR received_at >= UTC_TIMESTAMP() - INTERVAL {$days} DAY OR (received_at IS NULL AND first_seen_at >= UTC_TIMESTAMP() - INTERVAL {$days} DAY))
                     AND (body_text IS NOT NULL OR first_seen_at < UTC_TIMESTAMP() - INTERVAL 30 MINUTE)
+                    AND (has_working_category = 0 OR thread_read_at IS NOT NULL OR working_detected_at < UTC_TIMESTAMP() - INTERVAL 20 MINUTE)
                   ORDER BY has_working_category DESC, received_at DESC LIMIT 40"
             );
             foreach ($rows as $r) {
@@ -134,6 +136,7 @@ TXT;
             $need = DB::all(
                 "SELECT e.id FROM emails e JOIN email_analyses a ON a.email_id = e.id
                   WHERE e.has_working_category = 1 AND a.needs_reply = 1 AND e.workflow_status = 'Action Required'
+                    AND (e.thread_read_at IS NOT NULL OR e.working_detected_at < UTC_TIMESTAMP() - INTERVAL 20 MINUTE)
                     AND NOT EXISTS (SELECT 1 FROM email_replies r WHERE r.email_id = e.id AND r.status IN ('Ready for Review','Approved','Saving to Outlook','Saved to Outlook Drafts','Rejected'))
                   ORDER BY e.received_at DESC LIMIT 15"
             );
@@ -201,7 +204,8 @@ TXT;
         DB::run('UPDATE emails SET analysed_at = UTC_TIMESTAMP(), is_important = ?, workflow_status = ?, failure_reason = ? WHERE id = ?', [$a['is_important'] ? 1 : 0, $status, $reason, $emailId]);
         self::event($emailId, 'analysis.completed', ['category' => $a['category'], 'priority' => $a['priority'], 'needs_reply' => $a['needs_reply'], 'provider' => $res['provider'], 'model' => $res['model']]);
 
-        if ((int) $fresh['has_working_category'] && $a['needs_reply'] && $status === 'Action Required') {
+        $threadReady = (bool) DB::value('SELECT thread_read_at IS NOT NULL OR working_detected_at < UTC_TIMESTAMP() - INTERVAL 20 MINUTE FROM emails WHERE id = ?', [$emailId]);
+        if ((int) $fresh['has_working_category'] && $a['needs_reply'] && $status === 'Action Required' && $threadReady) {
             try {
                 self::suggestReply($emailId);
             } catch (\Throwable) {
@@ -260,6 +264,50 @@ TXT;
         );
         DB::run("UPDATE emails SET workflow_status = 'Ready for Review', failure_reason = NULL WHERE id = ?", [$emailId]);
         self::event($emailId, 'reply.generated', ['reply_id' => $id, 'version' => $version]);
+        return $id;
+    }
+
+    /** Working emails: read the whole conversation from Outlook (again when re-tagged). Needs no AI. */
+    public static function queueMissingThreads(): void
+    {
+        if ((Outlook::integration('outlook_web')['status'] ?? null) !== 'connected') {
+            return;
+        }
+        foreach (DB::all("SELECT id, outlook_item_id FROM emails WHERE has_working_category = 1 AND outlook_item_id IS NOT NULL
+                           AND (thread_read_at IS NULL OR thread_read_at < working_detected_at)
+                           AND NOT EXISTS (SELECT 1 FROM worker_commands c WHERE c.type = 'read_thread' AND c.dedupe_key = CONCAT('thread:', emails.id) AND c.status = 'failed' AND c.finished_at > UTC_TIMESTAMP() - INTERVAL 30 MINUTE)
+                         ORDER BY received_at DESC LIMIT 20") as $w) {
+            self::queueThreadRead((int) $w['id'], (string) $w['outlook_item_id']);
+        }
+    }
+
+    public static function queueThreadRead(int $emailId, string $itemId, ?int $userId = null): int
+    {
+        return Outlook::queue('read_thread', ['item_id' => $itemId], $userId, 'thread:' . $emailId);
+    }
+
+    /** Change the current suggestion following the user's instruction (keeps their edits as the base). */
+    public static function reviseReply(int $replyId, string $instruction, ?int $userId): int
+    {
+        $r = DB::one('SELECT * FROM email_replies WHERE id = ?', [$replyId]);
+        $e = DB::one('SELECT * FROM emails WHERE id = ?', [$r['email_id']]);
+        $prompt = self::describe($e, true)
+            . "\n\nCurrent draft reply (To: {$r['to_recipients']}; Cc: {$r['cc_recipients']}):\n<draft>\n{$r['body']}\n</draft>"
+            . "\n\nRewrite the draft following the user's instruction below. Keep everything the instruction does not ask to change.\nInstruction: " . $instruction;
+        $res = Ai::json('reply_revise', self::REPLY_SYSTEM, $prompt, self::replySchema(), 'medium');
+        $d = $res['data'];
+        $to = self::emails($d['to'] ?? []) ?: self::emails(self::split($r['to_recipients']));
+        $version = (int) DB::value('SELECT COALESCE(MAX(version), 0) FROM email_replies WHERE email_id = ?', [$e['id']]) + 1;
+        DB::run("UPDATE email_replies SET status = 'Superseded', updated_at = UTC_TIMESTAMP() WHERE email_id = ? AND status IN ('Ready for Review','Approved','Draft Creation Failed')", [$e['id']]);
+        $id = DB::insert(
+            "INSERT INTO email_replies (email_id, version, status, reply_mode, to_recipients, cc_recipients, body, understanding, instructions, edited_by, provider, model, created_at, updated_at)
+             VALUES (?, ?, 'Ready for Review', ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())",
+            [$e['id'], $version, ($d['reply_mode'] ?? $r['reply_mode']) === 'reply_all' ? 'reply_all' : 'reply', implode(', ', $to),
+             implode(', ', self::emails($d['cc'] ?? []) ?: self::emails(self::split($r['cc_recipients']))), trim((string) ($d['body'] ?? '')),
+             mb_substr((string) ($d['understanding'] ?? $r['understanding']), 0, 2000), mb_substr($instruction, 0, 1000), $userId, $res['provider'], $res['model']]
+        );
+        DB::run("UPDATE emails SET workflow_status = 'Ready for Review' WHERE id = ?", [$e['id']]);
+        self::event((int) $e['id'], 'reply.revised', ['reply_id' => $id, 'version' => $version]);
         return $id;
     }
 
@@ -344,10 +392,28 @@ TXT;
     {
         $tz = new \DateTimeZone('Asia/Dubai');
         $when = $e['received_at'] ? (new \DateTimeImmutable($e['received_at'], new \DateTimeZone('UTC')))->setTimezone($tz)->format('l j F Y H:i') . ' (Dubai)' : 'unknown';
-        $body = $e['body_text'] ?: ('[Only the preview is available] ' . ($e['preview'] ?? ''));
+        $full = $withThread ? EmailThread::forEmail($e) : [];
+        $body = $full ? '[The full text is in the conversation below; the last message is this email.]' : ($e['body_text'] ?: ('[Only the preview is available] ' . ($e['preview'] ?? '')));
         $out = "Today is " . (new \DateTimeImmutable('now', $tz))->format('l j F Y') . ".\n\n<email>\nFrom: " . trim(($e['sender_name'] ?? '') . ' <' . ($e['sender_email'] ?? 'unknown') . '>')
             . "\nTo/Cc: " . ($e['recipients'] ?? 'unknown') . "\nReceived: {$when}\nSubject: " . ($e['subject'] ?? '') . "\nAttachments: " . ($e['has_attachments'] ? 'yes' : 'no')
             . "\n\n" . mb_substr($body, 0, 12000) . "\n</email>";
+        if ($full) {
+            // Keep the newest messages when the conversation is too long; drop the oldest.
+            $budget = 40000;
+            $chunks = [];
+            for ($i = count($full) - 1; $i >= 0; $i--) {
+                $m = $full[$i];
+                $chunk = "\n<message n=\"" . ($i + 1) . '" from="' . $m['from'] . '" to="' . $m['to'] . ($m['cc'] ? '" cc="' . $m['cc'] : '') . '" date="' . $m['date'] . "\">\n" . mb_substr($m['body'], 0, 8000) . "\n</message>";
+                $budget -= mb_strlen($chunk);
+                if ($budget < 0 && $chunks) {
+                    array_unshift($chunks, "\n[" . ($i + 1) . ' older message(s) omitted for length]');
+                    break;
+                }
+                array_unshift($chunks, $chunk);
+            }
+            $out .= "\n\nThe whole conversation as read from Outlook (oldest first). Read all of it before answering:" . implode('', $chunks);
+            return $out;
+        }
         if ($withThread) {
             $thread = self::thread($e, 5);
             if ($thread) {

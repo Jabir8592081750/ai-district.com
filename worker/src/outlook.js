@@ -399,6 +399,76 @@ export class Outlook {
     return { ok: true, message: 'THREAD ' + JSON.stringify(info, null, 1) };
   }
 
+  /**
+   * Read the whole conversation of one email: every message shown in the reading pane, with
+   * collapsed messages and hidden quoted history expanded. Only reads; never replies or sends.
+   */
+  async readThread(baseUrl, itemId, category = 'Working') {
+    await this.gotoInbox(baseUrl);
+    let row = await this.page.$(`[role="option"][data-convid="${cssEscape(itemId)}"]`);
+    if (!row) {
+      await this.searchCategory(category, 200).catch(() => null);
+      row = await this.page.$(`[role="option"][data-convid="${cssEscape(itemId)}"]`);
+    }
+    if (!row) {
+      await this.gotoInbox(baseUrl);
+      row = await this.findItem(itemId);
+    }
+    if (!row) return { ok: false, message: 'The email was not found in Outlook (moved or deleted?).' };
+    await row.click();
+    await this.page.waitForSelector(S.readingBody, { timeout: 20_000 }).catch(() => null);
+    await this.page.waitForTimeout(1500);
+
+    // Expand collapsed messages and "show message history" parts, a few rounds.
+    for (let round = 0; round < 4; round++) {
+      const clicked = await this.page.evaluate(() => {
+        const pane = document.querySelector('[aria-label="Message body"]')?.closest('[role="main"]') || document.querySelector('[role="main"]');
+        if (!pane) return 0;
+        const isList = (e) => !!e.closest('[role="listbox"]');
+        let n = 0;
+        const words = /message history|original message|see more|show more|expand (all|conversation)|show (all|hidden) messages|more messages/i;
+        for (const b of pane.querySelectorAll('button, [role="button"]')) {
+          if (isList(b)) continue;
+          const t = `${b.getAttribute('aria-label') || ''} ${b.getAttribute('title') || ''} ${(b.innerText || '').slice(0, 40)}`;
+          if (words.test(t) && !/send|reply|forward|delete/i.test(t)) { b.click(); n++; }
+        }
+        // Collapsed conversation items: a message header (…_FROM) whose To line is not shown.
+        for (const h of pane.querySelectorAll('[id^="MSG_"][id$="_FROM"]')) {
+          const id = h.id.replace(/_FROM$/, '');
+          if (document.getElementById(id + '_TO') || h.dataset.aidTried) continue;
+          h.dataset.aidTried = '1';
+          h.click();
+          n++;
+        }
+        return n;
+      });
+      if (!clicked) break;
+      await this.page.waitForTimeout(1500);
+    }
+
+    const data = await this.page.evaluate(() => {
+      const bodies = [...document.querySelectorAll('[aria-label="Message body"]')].filter((b) => !b.closest('[role="listbox"]') && !b.isContentEditable);
+      const label = (box, suf) => box.querySelector(`[id$="_${suf}"]`)?.getAttribute('aria-label') || box.querySelector(`[id$="_${suf}"]`)?.innerText || '';
+      return bodies.map((b) => {
+        let box = b;
+        for (let i = 0; i < 12 && box.parentElement && !box.querySelector('[id$="_FROM"]'); i++) box = box.parentElement;
+        const header = (box.innerText || '').slice(0, 600);
+        const date = (header.match(/(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,?\s+\d{1,2}\/\d{1,2}\/\d{4}\s+\d{1,2}:\d{2}\s*(AM|PM)?/i) || header.match(/\d{1,2}\/\d{1,2}\/\d{4}\s+\d{1,2}:\d{2}\s*(AM|PM)?/i) || [''])[0];
+        const text = (b.innerText && b.innerText.trim().length > 20 ? b.innerText : b.textContent || '').replace(/[\u200c\u00a0]/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+        return {
+          from: label(box, 'FROM').replace(/^From:\s*/i, ''),
+          to: label(box, 'TO').replace(/^To:\s*/i, ''),
+          cc: label(box, 'CC').replace(/^Cc:\s*/i, ''),
+          date,
+          body: text.slice(0, 60000),
+        };
+      });
+    });
+    await this.gotoInbox(baseUrl).catch(() => {});
+    if (!data.length) return { ok: false, message: 'The conversation could not be read (no message body found).' };
+    return { ok: true, messages: data };
+  }
+
   async findItem(itemId) {
     const sel = `[role="option"][data-convid="${cssEscape(itemId)}"]`;
     const list = await this.page.waitForSelector(S.messageList, { timeout: 30_000 }).catch(() => null);

@@ -46,6 +46,9 @@ export class Api {
   syncItems(runId, items) {
     return this.post(`sync/${runId}/items`, { items });
   }
+  thread(itemId, messages) {
+    return this.post('thread', { item_id: itemId, messages });
+  }
   syncFinish(runId, payload) {
     return this.post(`sync/${runId}/finish`, payload);
   }

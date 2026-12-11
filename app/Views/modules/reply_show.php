@@ -14,12 +14,28 @@ $deadlines = $a ? (json_decode((string) $a['deadlines'], true) ?: []) : []; ?>
     <dt>Working category</dt><dd><?= $e['has_working_category'] ? 'Yes' : '<span class="text-error">Removed in Outlook</span>' ?></dd>
   </dl>
   <details><summary>Show message</summary><div class="email-body"><?= View::e($e['body_text'] ?: $e['preview']) ?></div></details>
-  <?php if ($thread): ?>
+  <?php if ($conversation): ?>
+  <h3 class="section-title">Full conversation <span class="muted small"><?= count($conversation) ?> message(s), oldest first<?= $e['thread_read_at'] ? ' · read from Outlook ' . View::dt($e['thread_read_at']) : '' ?></span></h3>
+  <ol class="list compact conversation"><?php foreach ($conversation as $i => $m): $last = $i === count($conversation) - 1; ?>
+    <li class="list-row"><div class="grow">
+      <details<?= $last ? ' open' : '' ?>><summary><strong><?= View::e($m['from'] ?: 'Unknown sender') ?></strong> <span class="muted small"><?= View::e($m['date']) ?></span><?php if (!$last): ?><span class="muted small"> · <?= View::e(mb_substr(preg_replace('/\s+/u', ' ', $m['body']), 0, 140)) ?></span><?php endif; ?></summary>
+        <?php if ($m['to'] || $m['cc']): ?><div class="muted small">To: <?= View::e($m['to']) ?><?= $m['cc'] ? ' · Cc: ' . View::e($m['cc']) : '' ?></div><?php endif; ?>
+        <div class="email-body"><?= View::e($m['body']) ?></div>
+      </details>
+    </div></li>
+  <?php endforeach; ?></ol>
+  <?php elseif ($e['has_working_category']): ?>
+  <p class="muted small">The helper has not read the whole conversation from Outlook yet. It does this automatically for Working emails.</p>
+  <?php endif; ?>
+  <?php if (!$conversation && $thread): ?>
   <h3 class="section-title">Earlier in this conversation</h3>
   <ul class="list compact"><?php foreach ($thread as $t): ?>
     <li class="list-row"><div class="grow"><strong><?= View::e($t['sender_name'] ?: $t['sender_email']) ?></strong> <span class="muted small"><?= View::dt($t['received_at']) ?></span><div class="muted small"><?= View::e(mb_substr((string) ($t['preview'] ?: $t['body_text']), 0, 300)) ?></div></div></li>
   <?php endforeach; ?></ul>
   <?php endif; ?>
+<?php if ($canManage): ?>
+  <form method="post" action="/emails/<?= (int) $e['id'] ?>/read-thread" class="row-actions"><?= Csrf::field() ?><button class="btn" type="submit">Refresh conversation from Outlook</button></form>
+<?php endif; ?>
 </section>
 
 <?php if ($a): ?>
@@ -52,26 +68,24 @@ $deadlines = $a ? (json_decode((string) $a['deadlines'], true) ?: []) : []; ?>
     <label>Message<textarea name="body" rows="14"<?= $editable ? '' : ' disabled' ?>><?= View::e($r['body']) ?></textarea></label>
     <?php if ($editable): ?>
     <div class="row-actions">
+      <button class="btn primary" type="submit" formaction="/replies/<?= (int) $r['id'] ?>/draft">Save to Outlook Drafts</button>
       <button class="btn" type="submit">Save edits</button>
-      <button class="btn primary" type="submit" formaction="/replies/<?= (int) $r['id'] ?>/approve">Approve</button>
       <button class="btn danger" type="submit" formaction="/replies/<?= (int) $r['id'] ?>/reject" formnovalidate>Reject</button>
     </div>
+    <p class="muted small">"Save to Outlook Drafts" approves the text above and creates a draft reply in Outlook. It is never sent. You send it yourself from Outlook.</p>
+    <h3 class="section-title">Ask Sheikha to change this reply</h3>
+    <label>What should change?<textarea name="instructions" rows="3" maxlength="1000" placeholder="e.g. Make it shorter, confirm we will visit Monday at 10am, and ask for the site contact."></textarea></label>
+    <div><button class="btn" type="submit" formaction="/replies/<?= (int) $r['id'] ?>/revise">Change reply</button></div>
     <?php endif; ?>
   </form>
-  <?php if ($canManage && in_array($r['status'], ['Approved', 'Draft Creation Failed'], true)): ?>
-    <form method="post" action="/replies/<?= (int) $r['id'] ?>/draft" class="row-actions"><?= Csrf::field() ?>
-      <button class="btn primary" type="submit">Save to Outlook Drafts</button>
-      <span class="muted small">Creates a draft reply in Outlook. It is not sent.</span>
-    </form>
-  <?php endif; ?>
 </section>
 
 <?php if ($canManage && !in_array($r['status'], ['Saving to Outlook', 'Saved to Outlook Drafts'], true)): ?>
 <section class="panel">
-  <h3 class="section-title">Regenerate</h3>
+  <h3 class="section-title">Start over</h3>
   <form method="post" action="/replies/<?= (int) $r['id'] ?>/regenerate" class="form">
     <?= Csrf::field() ?>
-    <label>Instructions (optional)<textarea name="instructions" rows="3" maxlength="1000" placeholder="e.g. Confirm we will visit on Monday at 10am and ask for the site contact."></textarea></label>
+    <label>Instructions for a brand-new reply (optional)<textarea name="instructions" rows="3" maxlength="1000" placeholder="e.g. Confirm we will visit on Monday at 10am and ask for the site contact."></textarea></label>
     <div><button class="btn" type="submit">Write a new suggestion</button></div>
   </form>
 </section>

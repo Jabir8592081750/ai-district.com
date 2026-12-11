@@ -94,10 +94,11 @@ $r->post('/settings/ai-options', fn() => SettingsController::aiOptions(), $admin
 $rr = ['module' => 'review_replies', 'level' => 'manage'];
 $r->post('/emails/{id}/analyse', fn($p) => ReplyController::emailAction($p, 'analyse'), $rr);
 $r->post('/emails/{id}/suggest-reply', fn($p) => ReplyController::emailAction($p, 'suggest'), $rr);
+$r->post('/emails/{id}/read-thread', fn($p) => ReplyController::emailAction($p, 'thread'), $rr);
 $r->post('/emails/{id}/complete', fn($p) => ReplyController::emailAction($p, 'complete'), ['module' => 'work_emails', 'level' => 'manage']);
 $r->get('/replies', fn() => ReplyController::index(), ['module' => 'review_replies']);
 $r->get('/replies/{id}', fn($p) => ReplyController::show($p), ['module' => 'review_replies']);
-foreach (['save', 'approve', 'reject', 'regenerate', 'draft'] as $act) {
+foreach (['save', 'approve', 'reject', 'regenerate', 'revise', 'draft'] as $act) {
     $r->post('/replies/{id}/' . $act, fn($p) => ReplyController::action($p, $act), $rr);
 }
 $r->get('/unattended', fn() => IntelligenceController::unattended(), ['module' => 'unattended']);
@@ -119,6 +120,7 @@ $r->post('/api/worker/claim', fn() => WorkerApiController::handle('claim'), $api
 $r->post('/api/worker/commands/{id}/finish', fn($p) => WorkerApiController::handle('finish', $p), $api);
 $r->post('/api/worker/sync/start', fn() => WorkerApiController::handle('sync_start'), $api);
 $r->post('/api/worker/sync/{id}/items', fn($p) => WorkerApiController::handle('sync_items', $p), $api);
+$r->post('/api/worker/thread', fn() => WorkerApiController::handle('thread'), $api);
 $r->post('/api/worker/sync/{id}/finish', fn($p) => WorkerApiController::handle('sync_finish', $p), $api);
 
 // Modules from later phases: honest status pages, permission-checked.

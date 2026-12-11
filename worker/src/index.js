@@ -3,7 +3,7 @@ import { Api } from './api.js';
 import { Outlook } from './outlook.js';
 import { startViewer } from './viewer.js';
 
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
 
 loadEnv(process.env.AID_ENV_FILE || new URL('../.env', import.meta.url).pathname);
 const cfg = {
@@ -62,6 +62,12 @@ async function handle(cmd) {
     }
     case 'sync_inbox':
       return syncInbox(cmd.id, { full: true });
+    case 'read_thread': {
+      const r = await outlook.readThread(outlookUrl(), cmd.payload?.item_id, settings?.working_category || 'Working');
+      if (!r.ok) return r;
+      await api.thread(cmd.payload.item_id, r.messages);
+      return { ok: true, message: `Read ${r.messages.length} message(s) in the conversation.` };
+    }
     case 'inspect':
       return cmd.payload?.mode === 'thread'
         ? outlook.inspectThread(outlookUrl(), settings?.working_category || 'Working')

@@ -55,6 +55,7 @@ final class ReplyController
             'e' => $e,
             'a' => DB::one('SELECT * FROM email_analyses WHERE email_id = ?', [$e['id']]),
             'thread' => EmailIntelligence::thread($e, 10),
+            'conversation' => \App\Services\EmailThread::forEmail($e),
             'versions' => DB::all('SELECT id, version, status, created_at FROM email_replies WHERE email_id = ? ORDER BY version DESC', [$e['id']]),
             'canManage' => Auth::can('review_replies', 'manage'),
         ]);
@@ -71,6 +72,26 @@ final class ReplyController
         $editable = in_array($r['status'], ['Ready for Review', 'Approved', 'Draft Creation Failed'], true);
 
         switch ($action) {
+            case 'revise':
+                $instr = trim(mb_substr(Request::input('instructions'), 0, 1000));
+                if ($instr === '') {
+                    Session::flash('error', 'Type what you want changed, e.g. "make it shorter and confirm Monday 10am".');
+                    View::redirect($back);
+                }
+                // Keep any edits typed in the box before asking for the change.
+                if ($editable && Request::raw('body') !== '') {
+                    DB::run('UPDATE email_replies SET body = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?', [trim(str_replace("\r\n", "\n", Request::raw('body'))), $id]);
+                }
+                try {
+                    $new = EmailIntelligence::reviseReply($id, $instr, Auth::id());
+                } catch (\Throwable $e) {
+                    Session::flash('error', 'Could not change the reply: ' . $e->getMessage());
+                    View::redirect($back);
+                }
+                Audit::record('reply.revised', 'email_reply', (string) $new);
+                Session::flash('success', 'Reply updated with your instruction. Check it, then press "Save to Outlook Drafts".');
+                View::redirect('/replies/' . $new);
+
             case 'save':
             case 'approve':
                 if (!$editable) {
@@ -129,6 +150,19 @@ final class ReplyController
                 View::redirect('/replies/' . $new);
 
             case 'draft':
+                // Pressing "Save to Outlook Drafts" approves the text shown on screen.
+                if ($editable && Request::raw('body') !== '') {
+                    $body = trim(str_replace("\r\n", "\n", Request::raw('body')));
+                    $to = EmailIntelligence::emails(EmailIntelligence::split(Request::input('to')));
+                    $cc = EmailIntelligence::emails(EmailIntelligence::split(Request::input('cc')));
+                    if ($body === '' || !$to) {
+                        Session::flash('error', $body === '' ? 'The reply text is empty.' : 'Add at least one valid email address in To.');
+                        View::redirect($back);
+                    }
+                    DB::run("UPDATE email_replies SET body = ?, to_recipients = ?, cc_recipients = ?, reply_mode = ?, status = 'Approved', approved_by = ?, approved_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = ?",
+                        [$body, implode(', ', $to), implode(', ', $cc), Request::input('reply_mode') === 'reply_all' ? 'reply_all' : 'reply', Auth::id(), $id]);
+                    EmailIntelligence::event((int) $r['email_id'], 'reply.approved', ['reply_id' => $id, 'by' => Auth::id()]);
+                }
                 if ($err = EmailIntelligence::queueDraft($id, Auth::id())) {
                     Session::flash('error', $err);
                     View::redirect($back);
@@ -152,6 +186,10 @@ final class ReplyController
             } elseif ($action === 'suggest') {
                 $new = EmailIntelligence::suggestReply($id, mb_substr(Request::input('instructions'), 0, 1000) ?: null, Auth::id(), true);
                 View::redirect('/replies/' . $new);
+            } elseif ($action === 'thread') {
+                $item = (string) DB::value('SELECT outlook_item_id FROM emails WHERE id = ?', [$id]);
+                EmailIntelligence::queueThreadRead($id, $item, Auth::id());
+                Session::flash('success', 'Reading the whole conversation from Outlook. Refresh in a minute.');
             } elseif ($action === 'complete') {
                 DB::run("UPDATE emails SET workflow_status = 'Completed', failure_reason = NULL WHERE id = ?", [$id]);
                 EmailIntelligence::event($id, 'email.completed', ['by' => Auth::id()]);

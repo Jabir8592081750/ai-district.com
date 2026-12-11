@@ -33,6 +33,7 @@ final class WorkerApiController
                 'sync_start' => ['run_id' => Outlook::startSync(isset($body['command_id']) ? (int) $body['command_id'] : null)],
                 'sync_items' => self::syncItems((int) $params['id'], $body),
                 'sync_finish' => self::syncFinish((int) $params['id'], $body),
+                'thread' => ['messages' => \App\Services\EmailThread::store((string) ($body['item_id'] ?? ''), is_array($body['messages'] ?? null) ? array_slice($body['messages'], 0, 100) : [])],
                 default => throw new \DomainException('Unknown action', 404),
             };
             echo json_encode(['ok' => true] + $out);

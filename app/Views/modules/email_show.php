@@ -10,11 +10,27 @@
     <dt>Status</dt><dd><span class="pill"><?= View::e($e['workflow_status']) ?></span><?php if ($e['failure_reason']): ?> <span class="text-error small"><?= View::e($e['failure_reason']) ?></span><?php endif; ?></dd>
     <dt>First seen</dt><dd><?= View::dt($e['first_seen_at']) ?> · last seen <?= View::dt($e['last_seen_at']) ?></dd>
   </dl>
+  <?php $conversation = \App\Services\EmailThread::forEmail($e); ?>
+  <?php if ($conversation): ?>
+  <h3 class="section-title">Full conversation <span class="muted small"><?= count($conversation) ?> message(s), oldest first · read from Outlook <?= View::dt($e['thread_read_at']) ?></span></h3>
+  <ol class="list compact conversation"><?php foreach ($conversation as $i => $m): $last = $i === count($conversation) - 1; ?>
+    <li class="list-row"><div class="grow">
+      <details<?= $last ? ' open' : '' ?>><summary><strong><?= View::e($m['from'] ?: 'Unknown sender') ?></strong> <span class="muted small"><?= View::e($m['date']) ?></span><?php if (!$last): ?><span class="muted small"> · <?= View::e(mb_substr(preg_replace('/\s+/u', ' ', $m['body']), 0, 140)) ?></span><?php endif; ?></summary>
+        <?php if ($m['to'] || $m['cc']): ?><div class="muted small">To: <?= View::e($m['to']) ?><?= $m['cc'] ? ' · Cc: ' . View::e($m['cc']) : '' ?></div><?php endif; ?>
+        <div class="email-body"><?= View::e($m['body']) ?></div>
+      </details>
+    </div></li>
+  <?php endforeach; ?></ol>
+  <?php else: ?>
   <h3 class="section-title">Message</h3>
   <?php if ($e['body_text']): ?>
     <div class="email-body"><?= View::e($e['body_text']) ?></div>
   <?php else: ?>
     <p class="muted">Only the preview has been read so far: <?= View::e($e['preview'] ?? '') ?></p>
+  <?php endif; ?>
+  <?php endif; ?>
+  <?php if ($canManage): ?>
+  <form method="post" action="/emails/<?= (int) $e['id'] ?>/read-thread" class="row-actions"><?= Csrf::field() ?><button class="btn" type="submit"><?= $conversation ? 'Refresh conversation from Outlook' : 'Read whole conversation from Outlook' ?></button></form>
   <?php endif; ?>
 </section>
 <section class="panel">

@@ -199,6 +199,7 @@ final class Outlook
                 self::event($id, 'email.registered', ['run' => $runId]);
                 if ($hasWorking) {
                     self::event($id, 'working.added', []);
+                    EmailIntelligence::queueThreadRead($id, $itemId);
                 }
                 $new++;
                 continue;
@@ -209,6 +210,7 @@ final class Outlook
             if ($hasWorking && !(int) $row['has_working_category']) {
                 $extra = ', working_detected_at = UTC_TIMESTAMP(), working_removed_at = NULL';
                 self::event((int) $row['id'], 'working.added', []);
+                EmailIntelligence::queueThreadRead((int) $row['id'], $itemId);
             } elseif (!$hasWorking && (int) $row['has_working_category']) {
                 $extra = ', working_removed_at = UTC_TIMESTAMP()';
                 self::event((int) $row['id'], 'working.removed', ['previous_status' => $row['workflow_status']]);
