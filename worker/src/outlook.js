@@ -254,7 +254,12 @@ export class Outlook {
     // Clearing the search is best effort; the caller returns to the Inbox afterwards anyway.
     await box.fill('', { timeout: 3000 }).catch(() => {});
     await box.press('Escape', { timeout: 3000 }).catch(() => {});
-    return { ids: items.map((i) => i.item_id), items, complete };
+    // Trust only rows that visibly carry the category chip: if Outlook ignored the search
+    // (or the results had not loaded yet) the plain Inbox list must not be taken as "Working".
+    const want = category.toLowerCase();
+    const tagged = items.filter((i) => (i.categories || []).some((c) => c.toLowerCase() === want));
+    const looksLikeSearch = items.length === 0 || tagged.length >= Math.ceil(items.length * 0.5);
+    return { ids: tagged.map((i) => i.item_id), items: tagged, complete: complete && looksLikeSearch };
   }
 
   /**
