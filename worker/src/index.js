@@ -63,7 +63,9 @@ async function handle(cmd) {
     case 'sync_inbox':
       return syncInbox(cmd.id, { full: true });
     case 'inspect':
-      return outlook.inspect(outlookUrl(), settings?.working_category || 'Working');
+      return cmd.payload?.mode === 'thread'
+        ? outlook.inspectThread(outlookUrl(), settings?.working_category || 'Working')
+        : outlook.inspect(outlookUrl(), settings?.working_category || 'Working');
     case 'save_draft': {
       const s = await outlook.checkSession(outlookUrl());
       if (s.state !== 'connected') {

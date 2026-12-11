@@ -5,10 +5,11 @@ require __DIR__ . '/../app/bootstrap.php';
 use App\Core\DB;
 $what = $argv[1] ?? 'status';
 if ($what === 'inspect') {
-    App\Services\Outlook::queue('inspect');
+    App\Services\Outlook::queue('inspect', ($argv[2] ?? '') === 'thread' ? ['mode' => 'thread'] : [], null, 'inspect-' . ($argv[2] ?? 'list'));
     echo "Queued inspect\n";
 } elseif ($what === 'result') {
     echo DB::value("SELECT result_message FROM worker_commands WHERE type = 'inspect' ORDER BY id DESC LIMIT 1"), "\n";
+    file_put_contents('/tmp/aid-inspect.txt', (string) DB::value("SELECT result_message FROM worker_commands WHERE type = 'inspect' ORDER BY id DESC LIMIT 1"));
 } else {
     foreach (DB::all('SELECT integration_key, status, status_message FROM integrations') as $r) {
         echo str_pad($r['integration_key'], 20), str_pad($r['status'], 13), mb_substr((string) $r['status_message'], 0, 90), "\n";

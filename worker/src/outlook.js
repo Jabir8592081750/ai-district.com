@@ -367,6 +367,38 @@ export class Outlook {
     return { ok: true, message: 'INSPECT3 ' + JSON.stringify({ ...info, search }, null, 1) };
   }
 
+  /** Diagnostics: structure of the reading pane for a Working conversation. */
+  async inspectThread(baseUrl, category = 'Working') {
+    await this.gotoInbox(baseUrl);
+    const r = await this.searchCategory(category, 20);
+    if (!r.ids.length) return { ok: false, message: 'No Working email found to inspect.' };
+    const row = await this.page.$(`[role="option"][data-convid="${cssEscape(r.ids[0])}"]`);
+    await row.click();
+    await this.page.waitForTimeout(4000);
+    const info = await this.page.evaluate(() => {
+      const strip = (h) => h.replace(/\s(style|class)="[^"]*"/g, '').replace(/<svg[\s\S]*?<\/svg>/g, '<svg/>').replace(/<i [^>]*><\/i>/g, '');
+      const main = document.querySelector('[role="main"]') || document.body;
+      const labelled = [...main.querySelectorAll('[aria-label], [role]')].filter((e) => !e.closest('[role="listbox"]'))
+        .map((e) => `${e.tagName} role=${e.getAttribute('role')} aria=${(e.getAttribute('aria-label') || '').slice(0, 80)} kids=${e.children.length}`);
+      const counts = {};
+      for (const l of labelled) counts[l.replace(/aria=.*? kids/, 'aria=* kids')] = (counts[l.replace(/aria=.*? kids/, 'aria=* kids')] || 0) + 1;
+      const bodies = [...document.querySelectorAll('[aria-label="Message body"]')];
+      const first = bodies[0];
+      let container = first;
+      for (let i = 0; i < 6 && container && container.parentElement; i++) container = container.parentElement;
+      const buttons = [...main.querySelectorAll('button[aria-label], [role="button"][aria-label]')].filter((b) => !b.closest('[role="listbox"]')).map((b) => b.getAttribute('aria-label')).slice(0, 60);
+      return {
+        url: location.pathname,
+        bodies: bodies.length,
+        labelled: labelled.filter((l) => !/role=null aria= /.test(l)).slice(0, 80),
+        buttons,
+        firstMessageHtml: container ? strip(container.outerHTML).replace(/>[^<]{120,}</g, (m) => m.slice(0, 120) + '…<').slice(0, 6000) : null,
+      };
+    });
+    await this.gotoInbox(baseUrl).catch(() => {});
+    return { ok: true, message: 'THREAD ' + JSON.stringify(info, null, 1) };
+  }
+
   async findItem(itemId) {
     const sel = `[role="option"][data-convid="${cssEscape(itemId)}"]`;
     const list = await this.page.waitForSelector(S.messageList, { timeout: 30_000 }).catch(() => null);
