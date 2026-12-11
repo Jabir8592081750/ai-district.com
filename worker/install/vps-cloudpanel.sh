@@ -93,6 +93,9 @@ echo "==> 6/7 Web root, scheduler and auto-deploy"
 VHOST=/etc/nginx/sites-enabled/$DOMAIN.conf
 grep -q "root $APP/public;" "$VHOST" || sed -i "s#root $APP;#root $APP/public;#" "$VHOST"
 grep -q "root $APP/public;" "$VHOST" || { echo "Could not set web root in $VHOST – set Root Directory to htdocs/$DOMAIN/public in CloudPanel." >&2; }
+# Let's Encrypt writes challenges under the CloudPanel site root; expose them under public/ too.
+mkdir -p "$APP/.well-known/acme-challenge"; ln -sfn ../.well-known "$APP/public/.well-known"
+chown -h -R $SITE_USER:$SITE_USER "$APP/.well-known" "$APP/public/.well-known"
 nginx -t && systemctl reload nginx
 ( crontab -u $SITE_USER -l 2>/dev/null | grep -v 'bin/cron.php' || true; echo "*/5 * * * * $PHP $APP/bin/cron.php >/dev/null 2>&1" ) | crontab -u $SITE_USER -
 install -m 755 "$SRC/worker/install/aid-deploy.sh" /usr/local/bin/aid-deploy
