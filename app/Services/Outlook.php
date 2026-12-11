@@ -104,7 +104,7 @@ final class Outlook
         DB::run(
             "UPDATE worker_commands SET status = ?, result_message = ?, finished_at = UTC_TIMESTAMP()
               WHERE id = ? AND worker_id = ? AND status = 'claimed'",
-            [$ok ? 'succeeded' : 'failed', $message !== null ? mb_substr($message, 0, 2000) : null, $commandId, $workerId]
+            [$ok ? 'succeeded' : 'failed', $message !== null ? mb_substr($message, 0, 20000) : null, $commandId, $workerId]
         );
         $cmd = DB::one('SELECT * FROM worker_commands WHERE id = ?', [$commandId]);
         if ($cmd && $cmd['type'] === 'save_draft' && in_array($cmd['status'], ['succeeded', 'failed'], true)) {

@@ -16,7 +16,7 @@ $labels = ['connected' => 'Connected', 'disconnected' => 'Disconnected', 'error'
       <div class="value"><?= $sync && $sync['last_success_at'] ? View::dt($sync['last_success_at']) : 'Never' ?></div>
       <div class="muted small"><?= View::e($sync['status_message'] ?? 'No synchronisation has run yet.') ?></div></div>
   </div>
-  <p class="muted small">Sync is periodic, not real-time: the worker checks the main Inbox every few minutes. Subfolders (<?= View::e(implode(', ', $settings['excluded_folders']) ?: 'none') ?>) are never read. AI District never stores your Microsoft password and never sends email.</p>
+  <p class="muted small">While signed in, the helper re-reads the main Inbox about every minute, and runs a full check (including the Working category) about every 10 minutes. Subfolders (<?= View::e(implode(', ', $settings['excluded_folders']) ?: 'none') ?>) are never read. AI District never stores your Microsoft password and never sends email.</p>
   <?php if ($canManage): ?>
   <div class="row-actions">
     <?php if ($state !== 'connected'): ?>
@@ -98,7 +98,7 @@ $labels = ['connected' => 'Connected', 'disconnected' => 'Disconnected', 'error'
   <h3 class="section-title">Worker activity</h3>
   <?php if (!$recentCommands): ?><p class="muted">No commands yet.</p><?php else: ?>
   <ul class="list compact"><?php foreach ($recentCommands as $c): ?>
-    <li class="list-row"><code class="grow"><?= View::e(str_replace('_', ' ', $c['type'])) ?></code><span class="muted small"><?= View::e($c['result_message'] ?? '') ?></span><span class="pill s-<?= $c['status'] === 'succeeded' ? 'connected' : (in_array($c['status'], ['failed']) ? 'error' : 'info') ?>"><?= View::e($c['status']) ?></span><span class="muted small"><?= View::dt($c['created_at']) ?></span></li>
+    <li class="list-row"><code class="grow"><?= View::e(str_replace('_', ' ', $c['type'])) ?></code><span class="muted small"><?= View::e(mb_substr((string) ($c['result_message'] ?? ''), 0, 160)) ?></span><span class="pill s-<?= $c['status'] === 'succeeded' ? 'connected' : (in_array($c['status'], ['failed']) ? 'error' : 'info') ?>"><?= View::e($c['status']) ?></span><span class="muted small"><?= View::dt($c['created_at']) ?></span></li>
   <?php endforeach; ?></ul>
   <?php endif; ?>
 </section>

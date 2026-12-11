@@ -104,6 +104,14 @@ export class Outlook {
     return { state: 'expired', message: `Sign-in was not completed within ${waitMinutes} minutes.` };
   }
 
+  async onInbox() {
+    try {
+      return !this.onLoginPage() && /\/mail\/(inbox|0\/inbox)/i.test(new URL(this.page.url()).pathname) && !!(await this.page.$(S.mailboxReady));
+    } catch {
+      return false;
+    }
+  }
+
   async disconnect(baseUrl) {
     await this.start();
     try {
@@ -119,17 +127,26 @@ export class Outlook {
   }
 
   /** Reads visible message-list items, scrolling until maxItems or the end of the list. */
-  async readList(maxItems) {
+  async readList(maxItems, category = 'Working') {
     const list = await this.page.waitForSelector(S.messageList, { timeout: 30_000 }).catch(() => null);
     if (!list) throw new Error('Message list not found (Outlook layout may have changed).');
     const seen = new Map();
     let stable = 0;
     while (seen.size < maxItems && stable < 3) {
-      const batch = await this.page.$$eval(S.messageItem, (nodes, catSel) => nodes.map((n) => {
+      const batch = await this.page.$$eval(S.messageItem, (nodes, [catSel, catName]) => nodes.map((n) => {
         const id = n.getAttribute('data-convid') || n.getAttribute('data-item-id') || n.id || '';
         const label = n.getAttribute('aria-label') || '';
         const lines = (n.innerText || '').split('\n').map((s) => s.trim()).filter(Boolean);
         const cats = [...n.querySelectorAll(catSel)].map((c) => (c.getAttribute('title') || c.getAttribute('aria-label') || c.textContent || '').replace(/^Category:?\s*/i, '').trim()).filter(Boolean);
+        // New Outlook shows category labels as plain text chips inside the row; a line that is
+        // exactly the category name (or an element whose own text is exactly it) means the tag is on.
+        const want = String(catName || '').trim().toLowerCase();
+        if (want && !cats.some((c) => c.toLowerCase() === want)) {
+          const chip = lines.some((l) => l.toLowerCase() === want)
+            || [...n.querySelectorAll('span, div')].some((el) => el.children.length === 0 && (el.textContent || '').trim().toLowerCase() === want)
+            || new RegExp('(^|[,;]\\s*)(categor(y|ies):?\\s*)?' + want.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\s*[,;]|$)', 'i').test(label.split(/\s{2,}|\n/).join(','));
+          if (chip) cats.push(catName);
+        }
         const time = n.querySelector('time')?.getAttribute('datetime') || n.querySelector('[title*=":"]')?.getAttribute('title') || '';
         return {
           item_id: id,
@@ -141,7 +158,7 @@ export class Outlook {
           flagged: /flagged/i.test(label),
           attachment: /attachment/i.test(label),
         };
-      }), S.categoryTag);
+      }), [S.categoryTag, category]);
       const before = seen.size;
       for (const b of batch) if (b.item_id && !seen.has(b.item_id)) seen.set(b.item_id, b);
       stable = seen.size === before ? stable + 1 : 0;
@@ -153,14 +170,16 @@ export class Outlook {
 
   /** Turns raw list items into the API shape. Unknown fields stay null rather than guessed. */
   static toEmail(raw) {
-    const [first, second, third] = raw.lines;
+    const catSet = new Set((raw.categories || []).map((c) => c.toLowerCase()));
+    const lines = raw.lines.filter((l) => !catSet.has(l.toLowerCase()));
+    const [first, second, third] = lines;
     return {
       item_id: raw.item_id,
       conversation_id: raw.item_id,
       folder: 'Inbox',
       sender_name: first || null,
       subject: second || null,
-      preview: raw.lines.slice(2).join(' ').slice(0, 2000) || third || null,
+      preview: lines.slice(2).join(' ').slice(0, 2000) || third || null,
       received_at: isIso(raw.time) ? raw.time : null,
       is_unread: raw.unread,
       is_flagged: raw.flagged,
@@ -197,7 +216,7 @@ export class Outlook {
     await box.fill(`category:"${category}"`);
     await box.press('Enter');
     await this.page.waitForTimeout(3000);
-    const { items, complete } = await this.readList(maxItems);
+    const { items, complete } = await this.readList(maxItems, category);
     // Clearing the search is best effort; the caller returns to the Inbox afterwards anyway.
     await box.fill('', { timeout: 3000 }).catch(() => {});
     await box.press('Escape', { timeout: 3000 }).catch(() => {});
@@ -270,6 +289,16 @@ export class Outlook {
     return found
       ? { ok: true, message: 'Draft saved and found in the Drafts folder.' }
       : { ok: false, message: 'Outlook did not show the draft in the Drafts folder after saving. Check Drafts before retrying.' };
+  }
+
+  /** Diagnostics: the HTML of the first rows of the message list, so selectors can be fixed. */
+  async inspect(baseUrl) {
+    await this.gotoInbox(baseUrl);
+    const list = await this.page.waitForSelector(S.messageList, { timeout: 30_000 }).catch(() => null);
+    if (!list) return { ok: false, message: 'Message list not found. URL: ' + this.page.url() };
+    await this.page.waitForTimeout(1500);
+    const rows = await this.page.$$eval(S.messageItem, (ns) => ns.slice(0, 4).map((n) => n.outerHTML.replace(/\s(style|class)="[^"]*"/g, '').replace(/<svg[\s\S]*?<\/svg>/g, '<svg/>').slice(0, 4000)));
+    return { ok: true, message: `INSPECT ${rows.length} rows\n` + rows.join('\n-----\n') };
   }
 
   async findItem(itemId) {

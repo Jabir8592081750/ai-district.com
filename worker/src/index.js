@@ -3,7 +3,7 @@ import { Api } from './api.js';
 import { Outlook } from './outlook.js';
 import { startViewer } from './viewer.js';
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 
 loadEnv(process.env.AID_ENV_FILE || new URL('../.env', import.meta.url).pathname);
 const cfg = {
@@ -12,6 +12,8 @@ const cfg = {
   profileDir: process.env.PROFILE_DIR || './profile',
   headless: process.env.HEADLESS === 'true',
   poll: Math.max(5, Number(process.env.POLL_SECONDS || 15)),
+  // Near-real-time: while signed in and idle, re-read the top of the Inbox this often.
+  watch: Math.max(30, Number(process.env.WATCH_SECONDS || 60)),
   maxBodies: Number(process.env.MAX_BODIES_PER_SYNC || 40),
   maxItems: Number(process.env.MAX_ITEMS_PER_SYNC || 300),
   // Test-only: point at a mock Outlook page instead of the URL from AI District settings.
@@ -27,6 +29,8 @@ let settings = null;
 let sessionState = 'disconnected';
 let stopping = false;
 const knownBodies = new Set();
+let workingKnown = new Set(); // item ids found by the last complete category search
+let watchCount = 0;
 
 const outlookUrl = () => cfg.outlookOverride || settings?.outlook_url || 'https://outlook.office.com';
 
@@ -57,7 +61,9 @@ async function handle(cmd) {
       return { ok: r.state === 'connected', message: r.message };
     }
     case 'sync_inbox':
-      return syncInbox(cmd.id);
+      return syncInbox(cmd.id, { full: true });
+    case 'inspect':
+      return outlook.inspect(outlookUrl());
     case 'save_draft': {
       const s = await outlook.checkSession(outlookUrl());
       if (s.state !== 'connected') {
@@ -71,8 +77,9 @@ async function handle(cmd) {
   }
 }
 
-async function syncInbox(commandId) {
-  const s = await outlook.checkSession(outlookUrl());
+async function syncInbox(commandId, { full = true } = {}) {
+  // Watch runs reuse the open Inbox page instead of reloading Outlook every minute.
+  const s = !full && (await outlook.onInbox()) ? { state: 'connected' } : await outlook.checkSession(outlookUrl());
   if (s.state !== 'connected') {
     await setSession(s.state, s.message);
     return { ok: false, message: `Not synced: ${s.message}` };
@@ -83,8 +90,16 @@ async function syncInbox(commandId) {
   let workingIds = [];
   let workingComplete = false;
   try {
-    const { items } = await outlook.readList(cfg.maxItems);
+    const cat = settings?.working_category || 'Working';
+    const { items } = await outlook.readList(full ? cfg.maxItems : 40, cat);
     const emails = items.map(Outlook.toEmail);
+    // Keep items found by the last category search tagged, so a row whose chip we can't see
+    // is not reported as "Working removed" between full scans.
+    for (const e of emails) {
+      if (workingKnown.has(e.item_id) && !(e.categories || []).some((c) => c.toLowerCase() === cat.toLowerCase())) {
+        e.categories = [...(e.categories || []), cat];
+      }
+    }
 
     // Bodies: read new items first, capped per run so Outlook isn't hammered.
     let bodies = 0;
@@ -106,12 +121,13 @@ async function syncInbox(commandId) {
       await api.syncItems(runId, emails.slice(i, i + 100));
     }
 
-    // Working category: Outlook's own search gives the authoritative list.
-    try {
+    // Working category: Outlook's own search gives the authoritative list (full syncs only).
+    if (full) try {
       await outlook.gotoInbox(outlookUrl());
       const r = await outlook.searchCategory(settings?.working_category || 'Working', 500);
       workingIds = r.ids;
       workingComplete = r.complete;
+      if (r.complete) workingKnown = new Set(r.ids);
       if (workingIds.length) {
         // Re-report those items with the category so additions are registered.
         const byId = new Map(emails.map((e) => [e.item_id, e]));
@@ -126,7 +142,7 @@ async function syncInbox(commandId) {
       error = `${error ? error + '; ' : ''}Working category scan failed: ${clean(err)}`;
     }
     await outlook.gotoInbox(outlookUrl()).catch(() => {});
-    log(`Sync ${runId}: ${emails.length} items, ${bodies} bodies, ${workingIds.length} Working`);
+    if (full) log(`Sync ${runId}: ${emails.length} items, ${bodies} bodies, ${workingIds.length} Working`);
   } catch (err) {
     status = 'failed';
     error = clean(err);
@@ -141,7 +157,15 @@ async function loop() {
     startViewer({ port: Number(process.env.VIEWER_PORT), upstreamPort: Number(process.env.NOVNC_PORT || 6080), workerToken: cfg.token, log });
   }
   await outlook.start();
+  // Learn the current session state after a restart instead of assuming signed out.
+  try {
+    const s = await outlook.checkSession(outlookUrl());
+    await setSession(s.state === 'connected' ? 'connected' : s.state, s.message);
+  } catch (e) {
+    log('Initial session check failed', { error: e.message });
+  }
   let lastBeat = 0;
+  let lastWatch = Date.now();
   while (!stopping) {
     try {
       if (Date.now() - lastBeat > 60_000) {
@@ -159,12 +183,21 @@ async function loop() {
         }
         await api.finish(cmd.id, r.ok, r.message);
         log(`Command ${cmd.id} ${r.ok ? 'succeeded' : 'failed'}: ${r.message}`);
+        if (cmd.type === 'sync_inbox') lastWatch = Date.now();
         continue; // look for more work immediately
+      }
+      if (sessionState === 'connected' && Date.now() - lastWatch > cfg.watch * 1000) {
+        lastWatch = Date.now();
+        watchCount++;
+        // Every 10th watch also runs the full Working-category search (about every 10 minutes).
+        const r = await syncInbox(null, { full: watchCount % 10 === 0 });
+        if (!r.ok) log('Watch sync failed', { message: r.message });
+        continue;
       }
     } catch (e) {
       log('Loop error', { error: e.message });
     }
-    await sleep(cfg.poll * 1000);
+    await sleep((sessionState === 'connected' ? Math.min(cfg.poll, 10) : cfg.poll) * 1000);
   }
 }
 
