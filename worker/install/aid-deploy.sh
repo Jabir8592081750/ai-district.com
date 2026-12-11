@@ -23,7 +23,7 @@ fi
 # (the Microsoft sign-in) and .env are never touched, so the session survives the restart.
 if [[ -d "$WORKER" ]]; then
   OWNER=$(stat -c %U "$WORKER")
-  CHANGED=$(rsync -a --delete --itemize-changes --exclude node_modules --exclude .env --exclude profile --exclude install --exclude test "$APP/worker/" "$WORKER/" | grep -v '^\.d' || true)
+  CHANGED=$(rsync -rlt --delete --itemize-changes --exclude node_modules --exclude .env --exclude profile --exclude install --exclude test "$APP/worker/" "$WORKER/" | grep -E '^[<>ch*]' | grep -v '^\.' || true)
   if [[ -n "$CHANGED" ]]; then
     chown -R "$OWNER":"$OWNER" "$WORKER"
     if grep -q 'package' <<<"$CHANGED"; then
