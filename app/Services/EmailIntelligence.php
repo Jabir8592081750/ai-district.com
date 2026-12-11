@@ -110,27 +110,33 @@ TXT;
 
             $days = max(1, (int) (DB::value("SELECT setting_value FROM settings WHERE setting_key = 'ai_analysis_lookback_days'") ?: 3));
             $rows = DB::all(
-                "SELECT id FROM emails
+                "SELECT id, has_working_category FROM emails
                   WHERE analysed_at IS NULL AND workflow_status = 'New' AND ai_attempts < 3
                     AND (has_working_category = 1 OR id IN (SELECT email_id FROM email_events WHERE event = 'email.retry' AND created_at > UTC_TIMESTAMP() - INTERVAL 1 DAY) OR received_at >= UTC_TIMESTAMP() - INTERVAL {$days} DAY OR (received_at IS NULL AND first_seen_at >= UTC_TIMESTAMP() - INTERVAL {$days} DAY))
                     AND (body_text IS NOT NULL OR first_seen_at < UTC_TIMESTAMP() - INTERVAL 30 MINUTE)
                     AND (has_working_category = 0 OR thread_read_at IS NOT NULL OR working_detected_at < UTC_TIMESTAMP() - INTERVAL 20 MINUTE)
                   ORDER BY has_working_category DESC, received_at DESC LIMIT 40"
             );
-            foreach ($rows as $r) {
-                if (time() > $end) {
-                    break;
+            // Working emails first, then their replies, then other recent emails, so a slow
+            // (local) model never leaves Working replies waiting behind the rest of the inbox.
+            $localOnly = (Ai::enabledProviders()[0]['provider'] ?? '') === 'local';
+            $analyseRows = function (array $rows) use (&$analysed, &$failed, $end): void {
+                foreach ($rows as $r) {
+                    if (time() > $end) {
+                        break;
+                    }
+                    try {
+                        self::analyse((int) $r['id']);
+                        $analysed++;
+                    } catch (AiUnavailable $e) {
+                        $failed++;
+                    } catch (\Throwable $e) {
+                        $failed++;
+                        Log::error('Email analysis error', ['email' => $r['id'], 'error' => $e->getMessage()]);
+                    }
                 }
-                try {
-                    self::analyse((int) $r['id']);
-                    $analysed++;
-                } catch (AiUnavailable $e) {
-                    $failed++;
-                } catch (\Throwable $e) {
-                    $failed++;
-                    Log::error('Email analysis error', ['email' => $r['id'], 'error' => $e->getMessage()]);
-                }
-            }
+            };
+            $analyseRows(array_filter($rows, fn($r) => (int) $r['has_working_category'] === 1));
 
             // Working emails that need a reply and have none in progress.
             $need = DB::all(
@@ -149,6 +155,11 @@ TXT;
                 } catch (\Throwable $e) {
                     $failed++;
                 }
+            }
+
+            // The free local model is slow on a small server: it only handles Working emails.
+            if (!$localOnly) {
+                $analyseRows(array_filter($rows, fn($r) => (int) $r['has_working_category'] === 0));
             }
         } finally {
             DB::value("SELECT RELEASE_LOCK('aid_email_ai')");
