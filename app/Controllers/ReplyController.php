@@ -186,6 +186,16 @@ final class ReplyController
             } elseif ($action === 'suggest') {
                 $new = EmailIntelligence::suggestReply($id, mb_substr(Request::input('instructions'), 0, 1000) ?: null, Auth::id(), true);
                 View::redirect('/replies/' . $new);
+            } elseif ($action === 'manual') {
+                $body = trim(str_replace("\r\n", "\n", Request::raw('body')));
+                $to = EmailIntelligence::emails(EmailIntelligence::split(Request::input('to')));
+                $cc = EmailIntelligence::emails(EmailIntelligence::split(Request::input('cc')));
+                if ($body === '' || mb_strlen($body) > 50000 || !$to) {
+                    throw new \RuntimeException($body === '' ? 'The reply text is empty.' : 'Add at least one valid email address in To.');
+                }
+                $new = EmailIntelligence::manualReply($id, $body, $to, $cc, Request::input('reply_mode') === 'reply_all' ? 'reply_all' : 'reply', Auth::id());
+                Audit::record('reply.manual', 'email_reply', (string) $new);
+                View::redirect('/replies/' . $new);
             } elseif ($action === 'thread') {
                 $item = (string) DB::value('SELECT outlook_item_id FROM emails WHERE id = ?', [$id]);
                 EmailIntelligence::queueThreadRead($id, $item, Auth::id());

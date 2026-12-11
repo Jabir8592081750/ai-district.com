@@ -93,6 +93,7 @@ $r->post('/settings/ai-options', fn() => SettingsController::aiOptions(), $admin
 // Phase 3: Email Intelligence
 $rr = ['module' => 'review_replies', 'level' => 'manage'];
 $r->post('/emails/{id}/analyse', fn($p) => ReplyController::emailAction($p, 'analyse'), $rr);
+$r->post('/emails/{id}/manual-reply', fn($p) => ReplyController::emailAction($p, 'manual'), $rr);
 $r->post('/emails/{id}/suggest-reply', fn($p) => ReplyController::emailAction($p, 'suggest'), $rr);
 $r->post('/emails/{id}/read-thread', fn($p) => ReplyController::emailAction($p, 'thread'), $rr);
 $r->post('/emails/{id}/complete', fn($p) => ReplyController::emailAction($p, 'complete'), ['module' => 'work_emails', 'level' => 'manage']);

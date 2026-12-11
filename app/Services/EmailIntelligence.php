@@ -287,6 +287,21 @@ TXT;
         return Outlook::queue('read_thread', ['item_id' => $itemId, 'subject' => $subject], $userId, 'thread:' . $emailId);
     }
 
+    /** A reply written by hand (or with Claude in chat) goes into the same review flow. */
+    public static function manualReply(int $emailId, string $body, array $to, array $cc, string $mode, ?int $userId): int
+    {
+        $version = (int) DB::value('SELECT COALESCE(MAX(version), 0) FROM email_replies WHERE email_id = ?', [$emailId]) + 1;
+        DB::run("UPDATE email_replies SET status = 'Superseded', updated_at = UTC_TIMESTAMP() WHERE email_id = ? AND status IN ('Ready for Review','Approved','Draft Creation Failed')", [$emailId]);
+        $id = DB::insert(
+            "INSERT INTO email_replies (email_id, version, status, reply_mode, to_recipients, cc_recipients, body, understanding, instructions, edited_by, provider, model, created_at, updated_at)
+             VALUES (?, ?, 'Ready for Review', ?, ?, ?, ?, NULL, NULL, ?, 'manual', 'written by hand', UTC_TIMESTAMP(), UTC_TIMESTAMP())",
+            [$emailId, $version, $mode === 'reply_all' ? 'reply_all' : 'reply', implode(', ', $to), implode(', ', $cc), $body, $userId]
+        );
+        DB::run("UPDATE emails SET workflow_status = 'Ready for Review', failure_reason = NULL WHERE id = ?", [$emailId]);
+        self::event($emailId, 'reply.manual', ['reply_id' => $id, 'version' => $version]);
+        return $id;
+    }
+
     /** Change the current suggestion following the user's instruction (keeps their edits as the base). */
     public static function reviseReply(int $replyId, string $instruction, ?int $userId): int
     {

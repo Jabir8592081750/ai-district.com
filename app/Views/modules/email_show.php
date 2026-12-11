@@ -67,6 +67,19 @@
   <?php endif; ?>
 </section>
 
+<?php if ($canManage && (!$reply || in_array($reply['status'], ['Rejected', 'Superseded', 'Ready for Review', 'Draft Creation Failed'], true))): ?>
+<section class="panel">
+  <h3 class="section-title">Write a reply yourself</h3>
+  <form method="post" action="/emails/<?= (int) $e['id'] ?>/manual-reply" class="form" id="manual-reply"><?= Csrf::field() ?>
+    <label>Reply type<select name="reply_mode"><option value="reply">Reply</option><option value="reply_all">Reply all</option></select></label>
+    <label>To<input type="text" name="to" value="<?= View::e($e['sender_email'] ?? '') ?>"></label>
+    <label>Cc<input type="text" name="cc" value=""></label>
+    <label>Message<textarea name="body" rows="10"></textarea></label>
+    <div><button class="btn" type="submit">Add to Review Replies</button> <span class="muted small">It goes to the review page first. Nothing is saved in Outlook until you press Save to Outlook Drafts there.</span></div>
+  </form>
+</section>
+<?php endif; ?>
+
 <section class="panel">
   <h3 class="section-title">History</h3>
   <?php if (!$events): ?><p class="muted">No events.</p><?php else: ?>
