@@ -8,6 +8,9 @@
 #   * Caddy with automatic HTTPS; the sign-in screen opens only from AI District (signed links)
 #   * systemd services that restart everything on reboot or crash
 #
+# On a CloudPanel server use vps-cloudpanel.sh instead (it calls this with SKIP_CADDY=1, and CloudPanel
+# serves the HTTPS site and manages the firewall).
+#
 # Usage (as root on the VPS):
 #   git clone https://github.com/<owner>/ai-district.com.git /opt/ai-district-src
 #   bash /opt/ai-district-src/worker/install/setup-vps.sh worker.ai-district.com
@@ -42,7 +45,7 @@ if ! command -v node >/dev/null || [[ "$(node -v | cut -d. -f1 | tr -d v)" -lt 2
   apt-get install -y nodejs
 fi
 
-if ! command -v caddy >/dev/null; then
+if [[ -z "${SKIP_CADDY:-}" ]] && ! command -v caddy >/dev/null; then
   echo "==> Installing Caddy"
   curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
   curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt > /etc/apt/sources.list.d/caddy-stable.list
@@ -139,6 +142,7 @@ NoNewPrivileges=true
 WantedBy=multi-user.target
 EOF
 
+if [[ -z "${SKIP_CADDY:-}" ]]; then
 echo "==> Configuring HTTPS sign-in screen at https://$HOST"
 # Access is checked by the worker's own gate (src/viewer.js): only links signed by AI District get in,
 # and the screen may only be embedded inside https://ai-district.com.
@@ -160,9 +164,11 @@ ufw allow 80/tcp >/dev/null
 ufw allow 443/tcp >/dev/null
 ufw --force enable >/dev/null
 
+fi
+
 systemctl daemon-reload
 systemctl enable --now aid-xvfb aid-wm aid-vnc aid-novnc
-systemctl restart caddy
+[[ -n "${SKIP_CADDY:-}" ]] || systemctl restart caddy
 systemctl enable aid-worker
 
 cat <<EOF
