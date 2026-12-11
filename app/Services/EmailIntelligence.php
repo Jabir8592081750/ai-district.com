@@ -283,7 +283,8 @@ TXT;
 
     public static function queueThreadRead(int $emailId, string $itemId, ?int $userId = null): int
     {
-        return Outlook::queue('read_thread', ['item_id' => $itemId], $userId, 'thread:' . $emailId);
+        $subject = (string) DB::value('SELECT subject FROM emails WHERE id = ?', [$emailId]);
+        return Outlook::queue('read_thread', ['item_id' => $itemId, 'subject' => $subject], $userId, 'thread:' . $emailId);
     }
 
     /** Change the current suggestion following the user's instruction (keeps their edits as the base). */

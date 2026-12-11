@@ -403,16 +403,15 @@ export class Outlook {
    * Read the whole conversation of one email: every message shown in the reading pane, with
    * collapsed messages and hidden quoted history expanded. Only reads; never replies or sends.
    */
-  async readThread(baseUrl, itemId, category = 'Working') {
+  async readThread(baseUrl, itemId, category = 'Working', subject = '') {
     await this.gotoInbox(baseUrl);
     let row = await this.page.$(`[role="option"][data-convid="${cssEscape(itemId)}"]`);
-    if (!row) {
-      await this.searchCategory(category, 200).catch(() => null);
-      row = await this.page.$(`[role="option"][data-convid="${cssEscape(itemId)}"]`);
-    }
-    if (!row) {
+    if (!row) row = await this.findItem(itemId);
+    // Older emails: search, then keep the results on screen while scrolling to the row.
+    for (const q of [subject ? `"${String(subject).replace(/"/g, '').slice(0, 120)}"` : null, /\s/.test(category) ? `category:"${category}"` : `category:${category}`]) {
+      if (row || !q) continue;
       await this.gotoInbox(baseUrl);
-      row = await this.findItem(itemId);
+      row = await this.searchAndFind(q, itemId);
     }
     if (!row) return { ok: false, message: 'The email was not found in Outlook (moved or deleted?).' };
     await row.click();
@@ -469,11 +468,22 @@ export class Outlook {
     return { ok: true, messages: data };
   }
 
-  async findItem(itemId) {
+  async searchAndFind(query, itemId) {
+    const box = this.page.locator(S.searchInput).first();
+    await box.waitFor({ state: 'visible', timeout: 20_000 }).catch(() => {});
+    if (!(await box.count())) return null;
+    await box.click();
+    await box.fill(query);
+    await box.press('Enter');
+    await this.page.waitForTimeout(5000);
+    return this.findItem(itemId, 40);
+  }
+
+  async findItem(itemId, rounds = 25) {
     const sel = `[role="option"][data-convid="${cssEscape(itemId)}"]`;
     const list = await this.page.waitForSelector(S.messageList, { timeout: 30_000 }).catch(() => null);
     if (!list) return null;
-    for (let i = 0; i < 25; i++) {
+    for (let i = 0; i < rounds; i++) {
       const el = await this.page.$(sel);
       if (el) return el;
       await this.scrollList(list);
