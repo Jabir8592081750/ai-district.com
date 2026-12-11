@@ -291,14 +291,32 @@ export class Outlook {
       : { ok: false, message: 'Outlook did not show the draft in the Drafts folder after saving. Check Drafts before retrying.' };
   }
 
-  /** Diagnostics: the HTML of the first rows of the message list, so selectors can be fixed. */
-  async inspect(baseUrl) {
+  /** Diagnostics: structure of the search box, list scrolling and category chips, so selectors can be fixed. */
+  async inspect(baseUrl, category = 'Working') {
     await this.gotoInbox(baseUrl);
     const list = await this.page.waitForSelector(S.messageList, { timeout: 30_000 }).catch(() => null);
     if (!list) return { ok: false, message: 'Message list not found. URL: ' + this.page.url() };
-    await this.page.waitForTimeout(1500);
-    const rows = await this.page.$$eval(S.messageItem, (ns) => ns.slice(0, 4).map((n) => n.outerHTML.replace(/\s(style|class)="[^"]*"/g, '').replace(/<svg[\s\S]*?<\/svg>/g, '<svg/>').slice(0, 4000)));
-    return { ok: true, message: `INSPECT ${rows.length} rows\n` + rows.join('\n-----\n') };
+    await this.page.waitForTimeout(2000);
+    const info = await this.page.evaluate((cat) => {
+      const strip = (h) => h.replace(/\s(style|class)="[^"]*"/g, '').replace(/<svg[\s\S]*?<\/svg>/g, '<svg/>').replace(/<i [^>]*><\/i>/g, '');
+      const out = {};
+      out.inputs = [...document.querySelectorAll('input, [role="combobox"], [role="search"], [role="searchbox"], [contenteditable="true"]')].slice(0, 15)
+        .map((e) => `${e.tagName} id=${e.id} role=${e.getAttribute('role')} aria=${e.getAttribute('aria-label')} ph=${e.getAttribute('placeholder')} type=${e.getAttribute('type')}`);
+      out.searchButtons = [...document.querySelectorAll('button')].filter((b) => /search/i.test((b.getAttribute('aria-label') || '') + (b.title || ''))).slice(0, 5).map((b) => strip(b.outerHTML).slice(0, 300));
+      const lb = document.querySelector('[role="listbox"]');
+      out.rows = document.querySelectorAll('[role="option"]').length;
+      const scrollers = [];
+      for (let e = lb; e; e = e.parentElement) if (e.scrollHeight > e.clientHeight + 20) scrollers.push(`${e.tagName}#${e.id} role=${e.getAttribute('role')} aria=${e.getAttribute('aria-label')} ${e.scrollHeight}/${e.clientHeight} overflowY=${getComputedStyle(e).overflowY}`);
+      out.scrollers = scrollers.slice(0, 6);
+      const want = cat.toLowerCase();
+      const hits = [...document.querySelectorAll('body *')].filter((e) => e.children.length === 0 && (e.textContent || '').trim().toLowerCase() === want).slice(0, 5);
+      out.categoryHits = hits.map((h) => { let a = h; for (let i = 0; i < 3 && a.parentElement; i++) a = a.parentElement; const row = h.closest('[role="option"]'); return `inRow=${!!row} ` + strip(a.outerHTML).slice(0, 1200); });
+      const attrHits = [...document.querySelectorAll('[title], [aria-label]')].filter((e) => new RegExp('\\b' + want + '\\b', 'i').test((e.getAttribute('title') || '') + ' ' + (e.getAttribute('aria-label') || '')) && !e.matches('[role="option"]')).slice(0, 5);
+      out.categoryAttrHits = attrHits.map((h) => strip(h.outerHTML).slice(0, 500));
+      out.url = location.pathname;
+      return out;
+    }, category);
+    return { ok: true, message: 'INSPECT2 ' + JSON.stringify(info, null, 1) };
   }
 
   async findItem(itemId) {
