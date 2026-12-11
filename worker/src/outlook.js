@@ -156,7 +156,7 @@ export class Outlook {
         // New Outlook row layout: [sender span title=address] / [subject + time] / [preview].
         const subjectEl = timeEl && timeEl.parentElement && timeEl.parentElement.firstElementChild !== timeEl ? timeEl.parentElement.firstElementChild : null;
         const previewEl = timeEl && timeEl.parentElement ? timeEl.parentElement.nextElementSibling : null;
-        const senderEl = [...n.querySelectorAll('span[title]')].find((e) => e !== timeEl && !e.closest('button') && !/^Search for all messages/i.test(e.getAttribute('title')));
+        const senderEl = [...n.querySelectorAll('span[title]')].find((e) => e !== timeEl && !e.closest('button') && !/^Search for all messages/i.test(e.getAttribute('title')) && !/^\d+$/.test((e.innerText || '').trim()));
         const parsed = timeEl ? {
           sender: senderEl ? senderEl.innerText.trim() : null,
           subject: subjectEl ? subjectEl.innerText.trim() : null,
