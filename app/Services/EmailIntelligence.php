@@ -415,11 +415,11 @@ TXT;
             . "\n\n" . mb_substr($body, 0, 12000) . "\n</email>";
         if ($full) {
             // Keep the newest messages when the conversation is too long; drop the oldest.
-            $budget = 40000;
+            $budget = Ai::promptBudget();
             $chunks = [];
             for ($i = count($full) - 1; $i >= 0; $i--) {
                 $m = $full[$i];
-                $chunk = "\n<message n=\"" . ($i + 1) . '" from="' . $m['from'] . '" to="' . $m['to'] . ($m['cc'] ? '" cc="' . $m['cc'] : '') . '" date="' . $m['date'] . "\">\n" . mb_substr($m['body'], 0, 8000) . "\n</message>";
+                $chunk = "\n<message n=\"" . ($i + 1) . '" from="' . $m['from'] . '" to="' . $m['to'] . ($m['cc'] ? '" cc="' . $m['cc'] : '') . '" date="' . $m['date'] . "\">\n" . mb_substr($m['body'], 0, min(8000, Ai::promptBudget())) . "\n</message>";
                 $budget -= mb_strlen($chunk);
                 if ($budget < 0 && $chunks) {
                     array_unshift($chunks, "\n[" . ($i + 1) . ' older message(s) omitted for length]');

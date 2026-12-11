@@ -17,6 +17,7 @@ use App\Core\Log;
 final class Ai
 {
     public const PROVIDERS = [
+        'local' => ['label' => 'Free local AI (runs on this server)', 'default_model' => 'gemma3:4b', 'models' => ['gemma3:4b', 'qwen2.5:3b', 'llama3.2:3b'], 'no_key' => true],
         'anthropic' => ['label' => 'Anthropic Claude', 'default_model' => 'claude-opus-5-5', 'models' => ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']],
         'openai' => ['label' => 'OpenAI', 'default_model' => '', 'models' => [], 'url' => 'https://api.openai.com/v1/chat/completions'],
         'gemini' => ['label' => 'Google Gemini', 'default_model' => '', 'models' => []],
@@ -85,8 +86,9 @@ final class Ai
     /** @return array{data: array, model: string, in: int, out: int} */
     private static function call(array $p, string $system, string $user, array $schema, string $effort): array
     {
-        $key = Crypto::decrypt($p['api_key_enc']);
+        $key = $p['provider'] === 'local' ? '' : Crypto::decrypt($p['api_key_enc']);
         return match ($p['provider']) {
+            'local' => self::local($p['model'], $system, $user, $schema),
             'anthropic' => self::anthropic($key, $p['model'], $system, $user, $schema, $effort),
             'gemini' => self::gemini($key, $p['model'], $system, $user, $schema),
             'openai', 'deepseek', 'groq' => self::openaiCompatible($p['provider'], $key, $p['model'], $system, $user, $schema),
@@ -129,6 +131,40 @@ final class Ai
             'model' => (string) ($r['model'] ?? $model),
             'in' => (int) (($r['usage']['input_tokens'] ?? 0) + ($r['usage']['cache_read_input_tokens'] ?? 0) + ($r['usage']['cache_creation_input_tokens'] ?? 0)),
             'out' => (int) ($r['usage']['output_tokens'] ?? 0),
+        ];
+    }
+
+    /** Characters of conversation to send. A small local model on a small server needs short prompts. */
+    public static function promptBudget(): int
+    {
+        $first = self::enabledProviders()[0]['provider'] ?? '';
+        return $first === 'local' ? 10000 : 40000;
+    }
+
+    /** Ollama on the same server (http://127.0.0.1:11434). Free and private; nothing leaves the VPS. */
+    private static function local(string $model, string $system, string $user, array $schema): array
+    {
+        $url = rtrim((string) Env::get('AI_LOCAL_URL', 'http://127.0.0.1:11434'), '/') . '/api/chat';
+        $body = [
+            'model' => $model,
+            'stream' => false,
+            'keep_alive' => '30m',
+            'format' => $schema,
+            'options' => ['temperature' => 0.3, 'num_ctx' => 8192],
+            'messages' => [
+                ['role' => 'system', 'content' => $system . "\n\nReply with one JSON object only, matching this JSON Schema:\n" . json_encode($schema)],
+                ['role' => 'user', 'content' => $user],
+            ],
+        ];
+        $r = self::post($url, [], $body, 900);
+        if (($r['done_reason'] ?? '') === 'length') {
+            throw new \RuntimeException('The answer was cut off (too long).');
+        }
+        return [
+            'data' => self::decode((string) ($r['message']['content'] ?? '')),
+            'model' => $model . ' (local)',
+            'in' => (int) ($r['prompt_eval_count'] ?? 0),
+            'out' => (int) ($r['eval_count'] ?? 0),
         ];
     }
 
@@ -182,7 +218,7 @@ final class Ai
         ];
     }
 
-    private static function post(string $url, array $headers, array $body): array
+    private static function post(string $url, array $headers, array $body, int $timeout = 240): array
     {
         $ch = curl_init($url);
         curl_setopt_array($ch, [
@@ -191,14 +227,14 @@ final class Ai
             CURLOPT_HTTPHEADER => array_merge(['Content-Type: application/json'], $headers),
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_CONNECTTIMEOUT => 15,
-            CURLOPT_TIMEOUT => 240,
+            CURLOPT_TIMEOUT => $timeout,
         ]);
         $raw = curl_exec($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $err = curl_error($ch);
         curl_close($ch);
         if ($raw === false) {
-            throw new \RuntimeException('Could not reach the AI service: ' . $err);
+            throw new \RuntimeException('Could not reach the AI service: ' . $err . (str_contains($url, '127.0.0.1') ? ' (is the local AI installed and running?)' : ''));
         }
         $data = json_decode((string) $raw, true);
         if ($code < 200 || $code >= 300) {

@@ -89,7 +89,11 @@ $excluded = implode(', ', json_decode($settings['inbox_excluded_folders'] ?? '[]
       <?php if ($row && $row['last_ok_at']): ?><span class="muted small">· last worked <?= View::dt($row['last_ok_at']) ?></span><?php endif; ?>
       <?php if ($row && $row['last_error'] && (!$row['last_ok_at'] || $row['last_error_at'] > $row['last_ok_at'])): ?><div class="text-error small">Last error: <?= View::e($row['last_error']) ?></div><?php endif; ?>
     </div>
+    <?php if (!empty($def['no_key'])): ?>
+    <p class="muted small span-2">Free and private: the model runs on your own server, so emails never leave it. No key needed. Slower than Claude (a few minutes per email) and the replies are simpler.</p>
+    <?php else: ?>
     <label>API key<input type="password" name="api_key" autocomplete="off" placeholder="<?= $row && $row['has_key'] ? 'Saved. Leave blank to keep it.' : 'Paste the key' ?>"></label>
+    <?php endif; ?>
     <label>Model<input type="text" name="model" list="models-<?= $key ?>" value="<?= View::e($row['model'] ?? $def['default_model']) ?>" placeholder="Model name from the provider" maxlength="100">
       <datalist id="models-<?= $key ?>"><?php foreach ($def['models'] as $m): ?><option value="<?= View::e($m) ?>"><?php endforeach; ?></datalist></label>
     <label>Priority<input type="number" name="priority" min="1" max="99" value="<?= (int) ($row['priority'] ?? ($key === 'anthropic' ? 1 : 10)) ?>"></label>
@@ -98,7 +102,7 @@ $excluded = implode(', ', json_decode($settings['inbox_excluded_folders'] ?? '[]
       <button class="btn primary" type="submit">Save</button>
       <?php if ($row && $row['has_key']): ?>
         <button class="btn" type="submit" formaction="/settings/ai/<?= $key ?>/test">Test connection</button>
-        <label class="inline"><input type="checkbox" name="remove_key" value="1"> Remove saved key</label>
+        <?php if (empty($def['no_key'])): ?><label class="inline"><input type="checkbox" name="remove_key" value="1"> Remove saved key</label><?php endif; ?>
       <?php endif; ?>
     </div>
   </form>

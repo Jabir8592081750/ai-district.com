@@ -187,6 +187,11 @@ final class SettingsController
             View::redirect('/settings#ai');
         }
         $remove = Request::input('remove_key') === '1';
+        if (!empty($def['no_key'])) {
+            $key = '';
+            $remove = false;
+            $row['api_key_enc'] = \App\Core\Crypto::encrypt('local'); // marks it usable; no real key needed
+        }
         $enc = $remove ? null : ($key !== '' ? \App\Core\Crypto::encrypt($key) : ($row['api_key_enc'] ?? null));
         $hint = $remove ? null : ($key !== '' ? substr($key, -4) : null);
         if ($enabled && !$enc) {
