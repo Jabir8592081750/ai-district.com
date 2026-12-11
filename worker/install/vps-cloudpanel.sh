@@ -76,7 +76,7 @@ if [[ ! -f "$ENV_FILE" ]]; then
 elif [[ $NEW_DB -eq 1 ]]; then
   sed -i "/^DB_PASSWORD=/d" "$ENV_FILE"; echo "DB_PASSWORD=$DB_PASS" >> "$ENV_FILE"
 fi
-mkdir -p "$STORAGE"; cp -an "$IMPORT/ai-district-storage/." "$STORAGE/"
+mkdir -p "$STORAGE"; cp -a --update=none "$IMPORT/ai-district-storage/." "$STORAGE/"
 chown -R $SITE_USER:$SITE_USER "$HOME_DIR/htdocs"
 chmod 600 "$ENV_FILE"; chmod 700 "$STORAGE"
 
@@ -94,9 +94,9 @@ VHOST=/etc/nginx/sites-enabled/$DOMAIN.conf
 grep -q "root $APP/public;" "$VHOST" || sed -i "s#root $APP;#root $APP/public;#" "$VHOST"
 grep -q "root $APP/public;" "$VHOST" || { echo "Could not set web root in $VHOST – set Root Directory to htdocs/$DOMAIN/public in CloudPanel." >&2; }
 nginx -t && systemctl reload nginx
-( crontab -u $SITE_USER -l 2>/dev/null | grep -v 'bin/cron.php'; echo "*/5 * * * * $PHP $APP/bin/cron.php >/dev/null 2>&1" ) | crontab -u $SITE_USER -
+( crontab -u $SITE_USER -l 2>/dev/null | grep -v 'bin/cron.php' || true; echo "*/5 * * * * $PHP $APP/bin/cron.php >/dev/null 2>&1" ) | crontab -u $SITE_USER -
 install -m 755 "$SRC/worker/install/aid-deploy.sh" /usr/local/bin/aid-deploy
-( crontab -l 2>/dev/null | grep -v aid-deploy; echo "*/2 * * * * /usr/local/bin/aid-deploy >/dev/null 2>&1" ) | crontab -
+( crontab -l 2>/dev/null | grep -v aid-deploy || true; echo "*/2 * * * * /usr/local/bin/aid-deploy >/dev/null 2>&1" ) | crontab -
 
 echo "==> 7/7 Outlook helper + its sign-in screen site"
 if [[ ! -f /etc/nginx/sites-enabled/$WORKER_DOMAIN.conf ]]; then
