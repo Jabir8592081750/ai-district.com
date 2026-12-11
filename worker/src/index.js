@@ -139,7 +139,7 @@ async function syncInbox(commandId, { full = true } = {}) {
           if (!known && !raw.lines.some((l) => l.toLowerCase() === 'inbox')) continue; // only root-Inbox hits (not Sent Items, 3CX, RMM...)
           tagged.push({ ...e, folder: 'Inbox', categories: [...new Set([...(e.categories || []), cat])] });
         }
-        if (tagged.length) await api.syncItems(runId, tagged);
+        for (let i = 0; i < tagged.length; i += 100) await api.syncItems(runId, tagged.slice(i, i + 100));
       }
     } catch (err) {
       status = 'partial';

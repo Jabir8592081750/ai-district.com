@@ -151,7 +151,17 @@ export class Outlook {
         const lines = (n.innerText || '').split('\n').map((s) => s.trim()).filter(Boolean);
         const cats = [...n.querySelectorAll(catSel)].map((c) => (c.getAttribute('title') || c.getAttribute('aria-label') || c.textContent || '').replace(/^(Search for all messages with the category|Category:?)\s*/i, '').trim()).filter(Boolean);
         const senderEmail = [...n.querySelectorAll('span[title]')].map((e) => e.getAttribute('title')).find((t) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t)) || null;
-        const shownTime = [...n.querySelectorAll('span[title]')].map((e) => e.getAttribute('title')).find((t) => /\d{1,2}\/\d{1,2}\/\d{4}\s+\d{1,2}:\d{2}/.test(t)) || null;
+        const timeEl = [...n.querySelectorAll('span[title]')].find((e) => /\d{1,2}\/\d{1,2}\/\d{4}\s+\d{1,2}:\d{2}/.test(e.getAttribute('title')));
+        const shownTime = timeEl ? timeEl.getAttribute('title') : null;
+        // New Outlook row layout: [sender span title=address] / [subject + time] / [preview].
+        const subjectEl = timeEl && timeEl.parentElement && timeEl.parentElement.firstElementChild !== timeEl ? timeEl.parentElement.firstElementChild : null;
+        const previewEl = timeEl && timeEl.parentElement ? timeEl.parentElement.nextElementSibling : null;
+        const senderEl = [...n.querySelectorAll('span[title]')].find((e) => e !== timeEl && !e.closest('button') && !/^Search for all messages/i.test(e.getAttribute('title')));
+        const parsed = timeEl ? {
+          sender: senderEl ? senderEl.innerText.trim() : null,
+          subject: subjectEl ? subjectEl.innerText.trim() : null,
+          preview: previewEl ? previewEl.innerText.replace(/[\u200c\s]+/g, ' ').trim() : null,
+        } : null;
         // New Outlook shows category labels as plain text chips inside the row; a line that is
         // exactly the category name (or an element whose own text is exactly it) means the tag is on.
         const want = String(catName || '').trim().toLowerCase();
@@ -167,6 +177,7 @@ export class Outlook {
           label,
           senderEmail,
           shownTime,
+          parsed,
           lines,
           categories: cats,
           time,
@@ -188,14 +199,18 @@ export class Outlook {
     const catSet = new Set((raw.categories || []).map((c) => c.toLowerCase()));
     // Drop chip lines, folder labels shown in search results, and the time line.
     const lines = raw.lines.filter((l) => !catSet.has(l.toLowerCase()) && !FOLDER_LABELS.has(l.toLowerCase()) && !/^(\d{1,2}:\d{2}\s?(AM|PM)?|(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b.*|\d{1,2}\/\d{1,2}\/\d{2,4})$/i.test(l));
-    const [first, second, third] = lines;
+    let [first, second, third] = lines;
+    if (raw.parsed && (raw.parsed.subject || raw.parsed.sender)) {
+      first = raw.parsed.sender || first;
+      second = raw.parsed.subject ?? second;
+    }
     return {
       item_id: raw.item_id,
       conversation_id: raw.item_id,
       folder: 'Inbox',
       sender_name: first || null,
       subject: second || null,
-      preview: lines.slice(2).join(' ').slice(0, 2000) || third || null,
+      preview: (raw.parsed && raw.parsed.preview) || lines.slice(2).join(' ').slice(0, 2000) || third || null,
       received_at: isIso(raw.time) ? raw.time : parseShown(raw.shownTime),
       sender_email: raw.senderEmail || null,
       folder_label: raw.lines.find((l) => FOLDER_LABELS.has(l.toLowerCase())) || null,
